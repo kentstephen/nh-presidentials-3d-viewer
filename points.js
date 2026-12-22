@@ -1,6 +1,7 @@
 // Lidar returns drawn as foliage: a sprig facing the eye, lit by which side of the crown it is on, colored from the photo.
 import * as THREE from "three";
-import { uniforms as land, GLSL } from "./ground.js";
+import { uniforms as land, GLSL, NOISE } from "./ground.js";
+import { air, airy, AIR } from "./air.js";
 
 // Four clumps of foliage drawn once: many small needled twigs, back ones darker. Red is brightness, alpha is shape.
 function sprigs() {
@@ -30,8 +31,8 @@ function sprigs() {
 const shared = { px: { value: 1 }, haze: { value: new THREE.Color() }, thick: { value: 5e-5 }, sun: { value: new THREE.Vector3() } };
 let sprig;
 const make = (fine) => new THREE.ShaderMaterial({
-  alphaToCoverage: true, uniforms: { ...land, ...shared, sprig: { value: sprig ||= sprigs() } }, defines: fine ? { FINE: 1 } : {},
-  vertexShader: `attribute vec4 aux,nrm;uniform float px,above;uniform vec3 sun;varying vec3 c;varying vec3 v;varying float d;${GLSL}
+  alphaToCoverage: true, uniforms: { ...land, ...air, ...shared, sprig: { value: sprig ||= sprigs() } }, defines: fine ? { FINE: 1 } : {},
+  vertexShader: `attribute vec4 aux,nrm;uniform float px,above;uniform vec3 sun;uniform vec3 shine;uniform vec4 snow;varying vec3 c;varying vec3 v;varying float d;varying vec4 fogged;${GLSL}${NOISE}${AIR}
   void main(){
   vec4 m=modelViewMatrix*vec4(position,1.);d=-m.z;vec2 p=position.xz;float in3=inside(p,b3),size=aux.x*6.;
   gl_Position=projectionMatrix*m;
@@ -41,16 +42,21 @@ const make = (fine) => new THREE.ShaderMaterial({
   #else
   bool show=aux.z>in3&&aux.z<=inside(p,b2);
   #endif
+  float tall=aux.w*42.5,hard=step(.995,aux.w),up=smoothstep(1250.,1550.,position.y);
+  if(hard<.5&&tall<mix(snow.x,snow.y,clamp((position.y-350.)/1560.,0.,1.)))show=false; // under the snow
   if(!show){gl_Position=vec4(2.,2.,2.,1.);gl_PointSize=0.;return;}
   vec3 photo=mix(textureLod(m2,at(p,b2),1.5).rgb,textureLod(m3,at(p,b3),3.5).rgb,in3);
   float lit=.5+.5*dot(normalize(nrm.xyz),sun);
   c=photo*(.62+.62*lit*lit)*(.84+.32*fract(aux.z*37.));
   // From above the photo already holds the light and shade; from the ground the crown's depth has to show
   c*=mix(aux.y,mix(aux.y,1.,.6),above);
-  if(aux.w>.5)c=mix(vec3(dot(photo,vec3(.33))),vec3(.32),.5)*(.5+.7*lit);
-  float s=px*size/max(d,.1);gl_PointSize=clamp(s,1.6,420.);v=vec3(aux.z,aux.w,s);
+  float gray=dot(c,vec3(.3,.6,.1)),cap=snow.z*smoothstep(.35,.9,normalize(nrm.xyz).y+.25*(fract(aux.z*71.)-.5));
+  c=mix(c,gray*vec3(1.06,.98,.84),.6*snow.z*(1.-hard)); // summer greens go dull
+  c=mix(c,vec3(.8,.85,.92)*(.55+.45*aux.y),cap*mix(.38,.8,up)*step(.02,max(snow.x,snow.y))); // snow and rime on the upper side
+  if(hard>.5)c=mix(vec3(dot(photo,vec3(.33))),vec3(.32),.5)*(.5+.7*lit);
+  float s=px*size/max(d,.1);gl_PointSize=clamp(s,1.6,420.);v=vec3(aux.z,hard,s);c*=shine;fogged=veil(position,above);
   }`,
-  fragmentShader: `uniform sampler2D sprig;uniform vec3 haze;uniform float thick;varying vec3 c;varying vec3 v;varying float d;
+  fragmentShader: `uniform sampler2D sprig;uniform vec3 haze;uniform float thick;varying vec3 c;varying vec3 v;varying float d;varying vec4 fogged;
   void main(){
   vec2 q=gl_PointCoord-.5;float r=length(q),a,lum=1.;
   if(v.y>.5)a=1.-smoothstep(.4,.5,r);
@@ -61,12 +67,13 @@ const make = (fine) => new THREE.ShaderMaterial({
     a=mix(leaf,1.-smoothstep(.36,.5,r),far);lum=mix(s.r/max(s.a,.05)*1.7,1.,far)*(1.08-.4*q.y);
   }
   if(a<.06)discard;
-  gl_FragColor=vec4(mix(c*lum,haze,1.-exp(-d*d*thick*thick)),a);
+  gl_FragColor=vec4(mix(mix(c*lum,fogged.rgb,fogged.a),haze,1.-exp(-d*d*thick*thick)),a);
   #include <colorspace_fragment>
   }`,
 });
 const mats = {};
 const bark = new THREE.MeshLambertMaterial({ color: 0x5d5248 }), trunk = new THREE.CylinderGeometry(.35, 1, 1, 6, 1, true).translate(0, .5, 0);
+bark.onBeforeCompile = airy;
 export const keep = new Set([bark]); // materials shared between squares
 
 export function foliage({ chunks, trees }, fine, height, layer) {

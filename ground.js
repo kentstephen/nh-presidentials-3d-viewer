@@ -45,16 +45,18 @@ function triangles(n) {
   return index.get(n);
 }
 
+let dress = () => {}, extra = ""; // weather, added by the page before the first square is drawn
+export const weathered = (f, glsl) => { dress = f; extra = glsl; };
 function material(k) {
   const mat = new THREE.MeshLambertMaterial(), finer = LEVELS.map((_, i) => i).filter((i) => i > k);
   mat.customProgramCacheKey = () => "ground" + k;
   mat.onBeforeCompile = (s) => {
     Object.assign(s.uniforms, uniforms);
-    s.vertexShader = s.vertexShader.replace("#include <common>", "#include <common>\nvarying vec3 wp;").replace("#include <begin_vertex>", "#include <begin_vertex>\nwp=position;");
+    s.vertexShader = s.vertexShader.replace("#include <common>", "#include <common>\nvarying vec3 wp,wn;").replace("#include <begin_vertex>", "#include <begin_vertex>\nwp=position;wn=normal;");
     // A finer square replaces this one, less a sliver of overlap where the two surfaces are the same
     const holes = finer.map((i) => `{vec2 h=abs(wp.xz-b${i}.xy);if(max(h.x,h.y)<b${i}.z-${(LEVELS[i].half * 2 / (LEVELS[i].n - 1) * 3).toFixed(2)})discard;}`).join("");
     s.fragmentShader = s.fragmentShader.replace("#include <common>", `#include <common>
-      varying vec3 wp;uniform sampler2D cover;uniform float above;${GLSL}${NOISE}
+      varying vec3 wp,wn;uniform sampler2D cover;uniform float above;${GLSL}${NOISE}
       vec4 stones(vec2 p){vec2 i=floor(p),f=fract(p);float a=9.,b=9.,id=0.;
         for(int y=-1;y<=1;y++)for(int x=-1;x<=1;x++){vec2 g=vec2(x,y),c=i+g,o=vec2(h21(c+301.),h21(c+977.))*.8+.1;float d=length(g+o-f);if(d<a){b=a;a=d;id=h21(c+53.);}else if(d<b)b=d;}
         return vec4(b-a,id,a,0.);}`)
@@ -73,7 +75,9 @@ function material(k) {
       float turf=.72+.56*fbm(q*9.)*1.1,grain=.8+.4*vn(q*47.),lichen=.8+.4*fbm(q*1.9+7.),broken=smoothstep(.3,.62,vn(q*.9+11.));
       float s1=mix(1.,mix(.84,1.,smoothstep(.0,.3,big.x)),broken)*(.86+.28*big.y),s2=mix(.8,1.,smoothstep(.0,.34,small.x))*(.84+.32*small.y);
       float fine=1.-smoothstep(5.,32.,dist);
-      diffuseColor.rgb*=mix(1.,mix(turf,s1*lichen*mix(1.,s2,.35+.65*fine)*1.14,rock),near)*mix(1.,grain,fine);}`);
+      diffuseColor.rgb*=mix(1.,mix(turf,s1*lichen*mix(1.,s2,.35+.65*fine)*1.14,rock),near)*mix(1.,grain,fine);}
+      ${extra}`);
+    dress(s);
   };
   return mat;
 }

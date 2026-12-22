@@ -123,10 +123,10 @@ function build(parts, { grid, mask, half, cx, cn, fine }) {
     g.bits[b >>> 5] |= 1 << (b & 31); return true;
   };
   const SIDE = fine ? 4 : 8, pos = Array.from({ length: SIDE * SIDE }, () => []), aux = pos.map(() => []);
-  const put = (x, m, t, size, shade, hard, o) => {
+  const put = (x, m, t, size, shade, hard, o, tall) => {
     const c = Math.min(Math.floor((m - cn + half) / (2 * half) * SIDE), SIDE - 1) * SIDE + Math.min(Math.floor((x - cx + half) / (2 * half) * SIDE), SIDE - 1);
     if (!pos[c]) return;
-    pos[c].push(x, t, -m); aux[c].push(size / 6 * 255, shade * 255, Math.random() * 255, hard * 255, o);
+    pos[c].push(x, t, -m); aux[c].push(size / 6 * 255, shade * 255, Math.random() * 255, hard ? 255 : Math.min(tall * 6, 250), o); // 255 is something built
   };
   for (const p of parts) for (let i = 0; i < p.length; i += 3) {
     const x = p[i], m = p[i + 1], t = p[i + 2], h = above(x, m, t), k = on(x, m);
@@ -140,13 +140,13 @@ function build(parts, { grid, mask, half, cx, cn, fine }) {
     if (!fine && h < 1.4 + tilt(x, m) * 3) continue;
     if (!first(g, x, m, h)) continue;
     const depth = Math.max(top[o], crown[o], h) - h, shade = Math.max(.22, Math.exp(-depth * (h > 4 ? .2 : .45)));
-    if (hard) { put(x, m, t, .28, 1, 1, o); continue; }
-    if (!fine) { put(x, m, t - .4, Math.min(1.5 + h * .42, 4.8), shade, 0, o); continue; }
+    if (hard) { put(x, m, t, .28, 1, 1, o, h); continue; }
+    if (!fine) { put(x, m, t - .4, Math.min(1.5 + h * .42, 4.8), shade, 0, o, h); continue; }
     const size = !inner ? 1.75 : h < 3 ? .62 : 1.05;
-    put(x, m, t - size * .2, size, shade, 0, o);
+    put(x, m, t - size * .2, size, shade, 0, o, h);
     if (h < 3.5) for (let c = 1; c < 3; c++) { // the laser rarely reaches the skirts of a shrub: fill down toward the ground
       const f = 1 - c * .33;
-      put(x + (Math.random() - .5) * .7, m + (Math.random() - .5) * .7, t - h * (1 - f), size * 1.05, shade * (.45 + .4 * f), 0, o);
+      put(x + (Math.random() - .5) * .7, m + (Math.random() - .5) * .7, t - h * (1 - f), size * 1.05, shade * (.45 + .4 * f), 0, o, h * f);
     }
   }
   const chunks = pos.map((p, c) => {

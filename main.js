@@ -1,8 +1,10 @@
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { Reflector } from "three/addons/objects/Reflector.js";
-import { heights, photo, osmNear, osmBox, RANGE, tileAt, lidar, coverage, toLocal } from "./data.js";
-import { LEVELS, NEAR, N, NOISE, ground, relay, setLevel, levelAt, uniforms as land } from "./ground.js";
+import { heights, photo, osmNear, osmBox, RANGE, tileAt, lidar, coverage, toLocal, CENTER } from "./data.js";
+import { LEVELS, NEAR, N, NOISE, ground, relay, setLevel, levelAt, uniforms as land, weathered } from "./ground.js";
+import { air, airy, AIR, weatherfall } from "./air.js";
+import { readings, conditions, sunAt, SUMMIT } from "./weather.js";
 import { foliage, prepare, keep } from "./points.js";
 import { network, dense, smooth, angle, Line } from "./trails.js";
 
@@ -21,16 +23,18 @@ scene.fog = new THREE.FogExp2(HAZE, 0.00005);
 const SUN = new THREE.Vector3(0.45, 0.62, 0.55).normalize();
 const sun = new THREE.DirectionalLight(0xfff3dd, 2.4);
 sun.position.copy(SUN);
-scene.add(sun, new THREE.HemisphereLight(0xdcebfa, 0x8a8470, 1.7));
+const dome = new THREE.HemisphereLight(0xdcebfa, 0x8a8470, 1.7);
+scene.add(sun, dome);
 const time = { value: 0 };
 
 const sky = new THREE.Mesh(new THREE.SphereGeometry(40000, 48, 24), new THREE.ShaderMaterial({
-  side: THREE.BackSide, depthWrite: false, depthTest: false, uniforms: { sun: { value: SUN }, haze: { value: HAZE }, time },
+  side: THREE.BackSide, depthWrite: false, depthTest: false, uniforms: { sun: { value: SUN }, haze: { value: HAZE }, time, ...air, blue: { value: new THREE.Color(.10, .27, .56) }, part: { value: .45 }, disk: { value: 1 } },
   vertexShader: `varying vec3 d;void main(){d=position;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`,
-  fragmentShader: `varying vec3 d;uniform vec3 sun,haze;uniform float time;${NOISE}
-  void main(){vec3 v=normalize(d);float u=max(v.y,0.);vec3 c=mix(haze,vec3(.10,.27,.56),pow(u,.55));
-  float k=smoothstep(.48,.78,fbm(v.xz/(u+.12)*1.3+time*.004))*smoothstep(.02,.22,u);c=mix(c,vec3(.95),k*.85);
-  c+=vec3(1.,.85,.6)*pow(max(dot(v,sun),0.),400.)*.8;gl_FragColor=vec4(c,1.);
+  fragmentShader: `varying vec3 d;uniform vec3 sun,haze,blue,shine;uniform float time,part,disk,above;${NOISE}${AIR}
+  void main(){vec3 v=normalize(d);float u=max(v.y,0.);vec3 c=mix(haze,blue,pow(u,.55));
+  float k=smoothstep(.72-part*.55,1.02-part*.55,fbm(v.xz/(u+.12)*1.3+time*.004))*smoothstep(.02,.22,u)*step(.01,part);c=mix(c,vec3(.95)*shine,k*.85);
+  c+=vec3(1.,.85,.6)*pow(max(dot(v,sun),0.),400.)*.8*disk;
+  if(above<=0.){vec4 f=veil(cameraPosition+v*60000.,0.);c=mix(c,f.rgb,f.a);}gl_FragColor=vec4(c,1.);
   #include <colorspace_fragment>
   }` }));
 sky.renderOrder = -10; sky.frustumCulled = false;
@@ -56,29 +60,34 @@ function lake(ring, y, group) {
   const water = new Reflector(new THREE.ShapeGeometry(new THREE.Shape(ring.map(([x, n]) => new THREE.Vector2(x, n)))), {
     textureWidth: 1024, textureHeight: 768, clipBias: 0.02, multisample: 0,
     shader: {
-      name: "Lake", uniforms: { color: { value: null }, tDiffuse: { value: null }, textureMatrix: { value: null }, time: { value: 0 }, mirror: { value: 0 } },
+      name: "Lake", uniforms: { color: { value: null }, tDiffuse: { value: null }, textureMatrix: { value: null }, time: { value: 0 }, mirror: { value: 0 }, ...Object.fromEntries(Object.keys(air).map((k) => [k, { value: null }])) },
       vertexShader: `uniform mat4 textureMatrix;varying vec4 r;varying vec3 w;
       #include <common>
       void main(){r=textureMatrix*vec4(position,1.);w=(modelMatrix*vec4(position,1.)).xyz;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);
       }`,
-      fragmentShader: `uniform sampler2D tDiffuse;uniform float time,mirror;varying vec4 r;varying vec3 w;${NOISE}
+      fragmentShader: `uniform sampler2D tDiffuse;uniform float time,mirror,ice,above;uniform vec3 shine;varying vec4 r;varying vec3 w;${NOISE}${AIR}
       void main(){
       vec3 v=cameraPosition-w;float d=length(v);v/=d;vec2 p=w.xz*1.7;
       vec2 rip=vec2(fbm(p+time*.35)-.5,fbm(p.yx*1.2-time*.3)-.5)*(1.-smoothstep(10.,110.,d));
       vec3 n=normalize(vec3(rip.x*.16,1.,rip.y*.16));
       vec3 ref=mirror>.5?texture2D(tDiffuse,r.xy/r.w+rip*vec2(.03,.07)).rgb:vec3(.16,.30,.48);
       float f=.03+.97*pow(1.-max(dot(n,v),0.),4.);
-      gl_FragColor=vec4(mix(vec3(.018,.045,.05),ref,clamp(f+.12,0.,1.)),1.);
+      vec3 c=mix(vec3(.018,.045,.05),mirror>.5?ref:ref*shine,clamp(f+.12,0.,1.));
+      // Frozen: gray ice the wind has swept, with snow left in patches and a few long cracks
+      float lie=smoothstep(.38,.6,fbm(w.xz*.16+3.)),crack=1.-smoothstep(.0,.014,abs(fbm(w.xz*.09+20.)-.5));
+      c=mix(c,mix(mix(vec3(.30,.40,.46),ref*shine,f*.35)+crack*.18,vec3(.80,.85,.91),lie)*(.92+.12*fbm(w.xz*3.))*shine,ice);
+      vec4 fog_=veil(w,above);gl_FragColor=vec4(mix(c,fog_.rgb,fog_.a),1.);
       #include <colorspace_fragment>
       }`,
     },
   });
+  Object.assign(water.material.uniforms, air); // shared, so the weather reaches every lake
   water.rotation.x = -Math.PI / 2; water.position.y = y;
   const draw = water.onBeforeRender;
   water.onBeforeRender = (...a) => {
     // From above a lake mirrors open sky, so only the ground view needs the second drawing
-    water.material.uniforms.mirror.value = a[2] === eyeCam ? 1 : 0;
-    if (a[2] !== eyeCam) return;
+    water.material.uniforms.mirror.value = a[2] === eyeCam && air.ice.value < .5 ? 1 : 0;
+    if (a[2] !== eyeCam || air.ice.value > .5) return;
     water.material.uniforms.time.value = time.value; renderer.setScissorTest(false); const c = detail?.clouds, p = c?.visible; if (c) c.visible = false; draw(...a); if (c) c.visible = p; renderer.setScissorTest(true); };
   group.add(water);
 }
@@ -100,7 +109,7 @@ function strip(lines, color, width, lift, layer, opacity, gap) {
   g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute("side", new THREE.Float32BufferAttribute(side, 3)); g.setIndex(idx);
   const mat = new THREE.MeshBasicMaterial({ color, side: THREE.DoubleSide, transparent: true, opacity, depthWrite: false }), grow = { value: 0 };
   mat.onBeforeCompile = (s) => {
-    s.uniforms.grow = grow;
+    s.uniforms.grow = grow; airy(s);
     s.vertexShader = s.vertexShader.replace("#include <common>", "#include <common>\nattribute vec3 side;uniform float grow;").replace("#include <begin_vertex>", "#include <begin_vertex>\ntransformed+=side*grow;")
       .replace("#include <project_vertex>", "#include <project_vertex>" + (layer === OVER ? "\nfloat away=length(mvPosition.xyz);vec4 pulled=projectionMatrix*vec4(mvPosition.xyz*(1.-min((5.+away*.012)/away,.5)),1.);gl_Position.z=pulled.z/pulled.w*gl_Position.w;" : ""));
     // (paint on the ground stays put on screen from any angle; only its depth is nudged)
@@ -172,9 +181,27 @@ function hut(ring, points, ground, group) {
   for (const [v, color] of [[wall, 0x7a6a58], [roof, 0xb9bfc2]]) {
     const g = new THREE.BufferGeometry();
     g.setAttribute("position", new THREE.Float32BufferAttribute(v, 3)); g.computeVertexNormals();
-    group.add(new THREE.Mesh(g, new THREE.MeshLambertMaterial({ color, side: THREE.DoubleSide })));
+    const mat = new THREE.MeshLambertMaterial({ color, side: THREE.DoubleSide }); mat.onBeforeCompile = airy;
+    group.add(new THREE.Mesh(g, mat));
   }
 }
+
+// Snow over the photo, which was taken in September. Deep in the woods and in the lee, scoured thin where the ground faces the wind.
+weathered((s) => { s.fragmentShader = s.fragmentShader.replace("varying vec3 wp,wn;", "varying vec3 wp,wn;uniform vec4 snow;uniform vec2 downwind;uniform float clock;"); airy(s); }, `
+if(snow.z>0.){
+  vec3 c=diffuseColor.rgb;float hi=max(c.r,max(c.g,c.b)),lo=min(c.r,min(c.g,c.b)),up=smoothstep(1250.,1550.,wp.y),wood=(1.-up)*smoothstep(.25,.5,(hi-lo)/max(hi,.01));
+  c=mix(c,dot(c,vec3(.3,.6,.1))*vec3(1.06,.98,.84),.62*snow.z);
+  float deep=mix(snow.x,snow.y,clamp((wp.y-350.)/1560.,0.,1.));
+  deep*=1.+up*clamp(dot(wn.xz,downwind)*2.6,-.8,1.6);
+  float rough=mix(.05,.36,up)*(.62*fbm(wp.xz/44.)+.38*fbm(wp.xz/8.)+.2*near*vn(wp.xz*1.6)+.12*near*vn(wp.xz*5.));
+  float k=smoothstep(rough-.03,rough+.05,deep)*smoothstep(.48,.7,wn.y)*step(.004,deep);
+  k*=1.-.5*wood*smoothstep(60.,240.,dist); // from away the bare crowns hide the floor
+  c=mix(c,vec3(.80,.85,.92)*(.92+.14*fbm(wp.xz*.7)),k);
+  if(snow.w>0.){vec2 a=vec2(dot(wp.xz,downwind),dot(wp.xz,vec2(-downwind.y,downwind.x)));
+    c=mix(c,vec3(.92,.95,1.),snow.w*up*.7*smoothstep(.45,.75,fbm(vec2(a.x*.16-clock*3.2,a.y*1.1)))*(1.-smoothstep(25.,140.,dist)));}
+  diffuseColor.rgb=c;
+}`);
+land.snow = air.snow; land.downwind = air.downwind; land.clock = air.clock;
 
 const middle = (g) => [g.reduce((a, p) => a + p[0], 0) / g.length, g.reduce((a, p) => a + p[1], 0) / g.length];
 const inBox = (l, cx, cn, half) => l.some(([x, n]) => Math.max(Math.abs(x - cx), Math.abs(n - cn)) < half);
@@ -453,7 +480,9 @@ function drawPane(id, cam) {
   if (cam === eyeCam) cam.fov = 2 * Math.atan(Math.tan(36 * Math.PI / 180) / Math.max(cam.aspect, .8)) * 180 / Math.PI;
   cam.updateProjectionMatrix(); cam.updateMatrixWorld();
   sky.position.copy(cam.position);
-  const from = cam === overCam; scene.fog.density = from ? 1.1e-5 : 5e-5; land.above.value = from ? 1 : 0;
+  const from = cam === overCam; scene.fog.density = from ? 1.1e-5 : murk;
+  dome.intensity = from ? Math.max(lamp.dome, 1.15) : lamp.dome; // the map stays readable at night
+  air.shine.value.copy(from ? lamp.map : lamp.shine); land.above.value = from ? 1 : 0;
   prepare(r.height * renderer.getPixelRatio() * cam.projectionMatrix.elements[5] / 2, HAZE, scene.fog.density, SUN);
   renderer.setViewport(r.left, innerHeight - r.bottom, r.width, r.height);
   renderer.setScissor(r.left, innerHeight - r.bottom, r.width, r.height);
@@ -469,13 +498,26 @@ function drawPane(id, cam) {
   }
 }
 
+let picked = "ground";
+function pickPane(id) { picked = id; for (const p of ["over", "ground"]) $(p).classList.toggle("picked", p === id); }
+function slide(right, ahead, dt) {
+  if (right || ahead) {
+    const a = orbit.getAzimuthalAngle(), d = overCam.position.distanceTo(orbit.target) * .8 * dt / Math.hypot(right, ahead);
+    const v = new THREE.Vector3((right * Math.cos(a) - ahead * Math.sin(a)) * d, 0, (-right * Math.sin(a) - ahead * Math.cos(a)) * d), t = orbit.target;
+    if (Math.max(Math.abs(t.x + v.x - me.position.x), Math.abs(t.z + v.z - me.position.z)) > 45000) return;
+    v.y = ground(t.x + v.x, -(t.z + v.z)) - t.y; t.add(v); overCam.position.add(v);
+  }
+}
+function center() { const v = me.position.clone().sub(orbit.target); orbit.target.add(v); overCam.position.add(v); }
 let last = 0, slid = 0, quiet = 0, me;
 function frame(now) {
   requestAnimationFrame(frame);
   const dt = Math.min((now - last) / 1000, .1);
   last = now; time.value = now / 1000;
   const k = state.keys, on = (a, b) => k.has(a) || k.has(b) ? 1 : 0;
-  const go = on("w", "arrowup") - on("s", "arrowdown"), turnBy = (on("a", "arrowleft") - on("d", "arrowright")) * dt * 1.6;
+  // The arrows work on the map last clicked: they slide the overhead one, and walk in the other. W A S D always walks.
+  const mine = picked === "ground" ? (a, b) => on(a, b) : (a) => on(a, a), go = mine("w", "arrowup") - mine("s", "arrowdown"), turnBy = (mine("a", "arrowleft") - mine("d", "arrowright")) * dt * 1.6;
+  if (picked === "over") slide(on("arrowright", "arrowright") - on("arrowleft", "arrowleft"), on("arrowup", "arrowup") - on("arrowdown", "arrowdown"), dt);
   state.yaw += turnBy; state.eye += turnBy;
   if (go || state.walking) {
     const hold = state.walking && !go, back = go < 0 ? Math.PI : 0;
@@ -502,16 +544,18 @@ function frame(now) {
   orbit.update();
   const above = ground(overCam.position.x, -overCam.position.z) + 15;
   if (overCam.position.y < above) overCam.position.y = above;
-  const away = overCam.position.distanceTo(me.position), size = away * .011;
+  const away = overCam.position.distanceTo(orbit.target), size = away * .011;
   me.children.forEach((c) => c.scale.setScalar(size));
   me.cone.rotation.y = state.eye;
   overStrips.children.forEach((m) => { m.grow.value = away * (m === chosen ? .0024 : .0013); });
+  $("back").hidden = Math.hypot(orbit.target.x - me.position.x, orbit.target.z - me.position.z) < away * .12;
   const az = orbit.getAzimuthalAngle() / RAD;
   if (Math.abs(az - (state.az ?? 999)) > .1) {
     state.az = az; $("dial").setAttribute("transform", `rotate(${az})`);
     document.querySelectorAll("#dial text").forEach((t) => t.setAttribute("transform", `rotate(${-az})`)); // letters stay upright
   }
   $("gaze").setAttribute("transform", `rotate(${-state.eye / RAD})`);
+  weatherFrame(dt, x, n, y);
   placeNames(now);
   drawPane("over", overCam); drawPane("ground", eyeCam);
   const deg = Math.round(((-state.eye / RAD) % 360 + 360) % 360) % 360;
@@ -628,7 +672,7 @@ function search() {
 const walk = (on) => { state.walking = on; $("walk").setAttribute("aria-pressed", on); $("walk").firstElementChild.textContent = on ? "Stop" : "Walk"; };
 const full = () => document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen();
 let single = "ground"; // the view P goes back to
-const view = (v) => { state.view = v; if (v !== "both") single = v; layout(); };
+const view = (v) => { state.view = v; if (v !== "both") { single = v; pickPane(v); } layout(); };
 function controls() {
   const toggleWalk = () => {
     if (!state.walking && state.edge) state.dir = Math.abs(angle(state.edge.yaw(state.s, 1), state.yaw)) < Math.PI / 2 ? 1 : -1;
@@ -641,7 +685,7 @@ function controls() {
   $("hide").onclick = () => $("hide").setAttribute("aria-pressed", document.body.classList.toggle("hide-cards"));
   $("fold").onclick = () => $("fold").setAttribute("aria-expanded", !$("card").classList.toggle("folded"));
   new ResizeObserver(() => document.documentElement.style.setProperty("--rcol", $("tools").offsetWidth + "px")).observe($("tools"));
-  const press = { f: full, p: $("pair").onclick, l: $("labels").onclick, t: () => $("pts").click(), h: $("hide").onclick, " ": toggleWalk, "/": () => $("find").focus() };
+  const press = { f: full, p: $("pair").onclick, l: $("labels").onclick, t: () => $("pts").click(), h: $("hide").onclick, c: () => setLive(!live), b: center, " ": toggleWalk, "/": () => $("find").focus() };
   search();
   document.querySelectorAll("[data-view]").forEach((b) => { b.onclick = () => view(b.dataset.view); });
   $("walk").onclick = toggleWalk;
@@ -659,6 +703,10 @@ function controls() {
   });
   addEventListener("keyup", (e) => state.keys.delete(e.key.toLowerCase()));
   addEventListener("blur", () => state.keys.clear());
+  for (const id of ["over", "ground"]) $(id).addEventListener("pointerdown", () => pickPane(id), true);
+  for (const id of ["over", "ground"]) $(id).addEventListener("focus", () => pickPane(id));
+  pickPane(state.view === "over" ? "over" : "ground");
+  $("back").onpointerdown = (e) => e.stopPropagation(); $("back").onclick = () => { center(); $("back").blur(); };
   const g = $("ground");
   g.onpointerdown = (e) => g.setPointerCapture(e.pointerId);
   g.onpointermove = (e) => { if (!g.hasPointerCapture(e.pointerId)) return; state.yaw += e.movementX * .0032; state.eye = state.yaw; state.pitch = Math.min(Math.max(state.pitch + e.movementY * .0032, -1.3), 1.3); };
@@ -669,6 +717,83 @@ function controls() {
   $("over").addEventListener("pointerup", (e) => { if (down && Math.hypot(e.clientX - down[0], e.clientY - down[1]) < 5) pick(e); down = null; });
   $("pos").addEventListener("pointerup", () => $("pos").blur()); // so the arrow keys walk again
   addEventListener("resize", layout); document.addEventListener("fullscreenchange", layout);
+}
+
+// Live conditions, or the clear summer day the photo shows
+const lamp = { dome: 1.7, shine: new THREE.Color(1, 1, 1), map: new THREE.Color(1, 1, 1) }, NOON = SUN.clone();
+let murk = 5e-5, live = false, seen = null, when = null, reads = null, lastRead = 0, flakes; // when: null is now
+const mixed = (a, b, t) => new THREE.Color(a).lerp(new THREE.Color(b), Math.min(Math.max(t, 0), 1)), ramp = (a, b, v) => { const t = Math.min(Math.max((v - a) / (b - a), 0), 1); return t * t * (3 - 2 * t); };
+function applyWeather() {
+  const t = when ?? Date.now(), c = seen = live && reads ? conditions(reads, t) : null, U = sky.material.uniforms;
+  let up = 40;
+  if (c) { const s = sunAt(t, CENTER.lat, CENTER.lon); up = s.up / RAD; SUN.set(Math.sin(s.bearing) * Math.cos(s.up), Math.max(Math.sin(s.up), .02), -Math.cos(s.bearing) * Math.cos(s.up)).normalize(); }
+  else SUN.copy(NOON);
+  sun.position.copy(SUN);
+  const day = ramp(-7, 9, up), low = 1 - ramp(3, 16, up), d = c?.deck;
+  HAZE.copy(mixed(mixed(0x141c2b, 0xc3d3df, day), 0xe3b58c, low * day * (1 - ramp(0, 9, up)) * 1.6)); U.blue.value.copy(mixed(0x070d1c, new THREE.Color(.10, .27, .56), day));
+  U.part.value = c ? c.high : .45;
+  if (d) air.deck.value.set(d.base, d.top, d.part, 3 / d.sight); else air.deck.value.set(0, 0, 0, 0);
+  const blow = c && c.summit.dir != null ? (c.summit.dir + 180) * RAD : 0; // the way the wind goes
+  air.downwind.value.set(Math.sin(blow), -Math.cos(blow));
+  air.snow.value.set(c?.snowLow ?? 0, c?.snowTop ?? 0, c && Math.max(c.snowLow, c.snowTop) > .02 ? 1 : 0, c?.summit.blow ?? 0);
+  air.ice.value = c?.ice ? 1 : 0;
+  lamp.up = up; lamp.day = day;
+  showWeather(t);
+}
+function weatherFrame(dt, x, n, y) { // what depends on where the person stands
+  air.clock.value = time.value;
+  const c = seen, d = c?.deck, day = lamp.day ?? 1, up = lamp.up ?? 40, under = d ? d.part * (1 - ramp(d.top - 60, d.top + 20, y)) : 0;
+  const direct = ramp(-1, 7, up) * (1 - .9 * under) * (1 - .55 * (c?.high ?? 0) ** 2);
+  sun.intensity = 2.4 * direct; sun.color.copy(mixed(0xffa860, 0xfff3dd, ramp(0, 14, up)));
+  sky.material.uniforms.disk.value = direct;
+  lamp.dome = .3 + 1.4 * day; const v = .13 + .87 * (day * .55 + direct * .45);
+  lamp.shine.setRGB(v, v, v).lerp(new THREE.Color(v * .8, v * .92, v * 1.2), 1 - day); lamp.map.setScalar(Math.max(v, .62));
+  air.cloud.value.copy(mixed(0x1b2434, 0xe9eef3, day)).multiplyScalar(.72 + .28 * direct);
+  murk = 5e-5;
+  if (!c) { if (flakes) flakes.visible = false; return; }
+  // Above treeline the summit's report speaks for the person; in the valleys the airport's does
+  const high = y > 1150, o = high || !c.valley ? c.summit : c.valley, wind = o.mph * .447;
+  if (!c.inside || !high) if (o.miles && o.miles < 10) murk = Math.max(murk, 1.73 / (o.miles * 1609));
+  air.drift.value.addScaledVector(air.downwind.value, -Math.max(c.summit.mph, 5) * .447 * dt);
+  if (!flakes) scene.add(flakes = weatherfall(GROUND));
+  const u = flakes.u, snows = o.snow, rains = o.rain, low = high ? o.blow : 0;
+  flakes.visible = snows + rains + low > 0; u.amount.value = Math.max(snows, rains) * .9; u.low.value = low * .55; u.rain.value = rains > snows ? 1 : 0; u.floor.value = y;
+  u.speed.value.set(air.downwind.value.x * wind, rains > snows ? -8 : -1.3, air.downwind.value.y * wind); u.moved.value.addScaledVector(u.speed.value, dt);
+}
+const ft = (m) => (Math.round(m * 3.28084 / 50) * 50).toLocaleString("en-US"), FROM = ["north", "northeast", "east", "southeast", "south", "southwest", "west", "northwest"];
+const clock = (t) => new Date(t).toLocaleString("en-US", { timeZone: "America/New_York", weekday: "short", hour: "numeric", minute: "2-digit" });
+const zone = (t) => new Date(t).toLocaleString("en-US", { timeZone: "America/New_York", timeZoneName: "short" }).split(" ").at(-1);
+function showWeather() {
+  document.querySelectorAll("[data-sky]").forEach((b) => b.setAttribute("aria-pressed", (b.dataset.sky === "live") === live));
+  $("sky").classList.toggle("clear", !live);
+  const c = seen;
+  if (!live) { $("skyt").textContent = "Clear summer day"; return; }
+  if (!c) { $("skyt").textContent = reads ? "No summit report then" : "Reading the summit report"; $("now").innerHTML = ""; $("facts").replaceChildren(); return; }
+  const o = c.summit, d = c.deck, F = Math.round(o.temp * 9 / 5 + 32), me = ground(state.x, state.n);
+  $("skyt").textContent = `Summit, ${clock(o.time)} ${zone(o.time)}`;
+  $("now").innerHTML = `<b>${o.temp === undefined ? "?" : F + "°"}</b><span>${o.mph === undefined ? "wind not reported" : o.mph < 1 ? "calm" : `wind ${Math.round(o.mph)} mph${o.gust ? ", gusts " + Math.round(o.gust) : ""}`}<br>${o.dir != null && o.mph >= 1 ? "from the " + FROM[Math.round(o.dir / 45) % 8] : ""}</span>`;
+  const facts = [], say = (k, v) => facts.push([k, v]);
+  if (d) say("Cloud", `${me > d.top ? "Below you" : me < d.base ? "Above you" : "You are in it"}. ${d.knownBase ? ft(d.base) : "Base not known"}${d.knownTop ? `${d.knownBase ? "" : ","} to ${ft(d.top)} ft` : `${d.knownBase ? " ft" : ""}, over the summit`}`);
+  else say("Cloud", c.high > .5 ? "High, clear of the summit" : c.high ? "A little, high up" : "None");
+  if (o.miles !== undefined) say("Sight", o.miles < .1 ? "Near zero" : `${o.miles} mi`);
+  const falls = [o.snow && (o.snow < .5 ? "light snow" : o.snow > .9 ? "heavy snow" : "snow"), o.rain && (o.rain < .5 ? "light rain" : o.rain > .9 ? "heavy rain" : "rain"), o.blow && "blowing snow"].filter(Boolean).join(", ");
+  if (falls) say("Falling", falls[0].toUpperCase() + falls.slice(1));
+  say("Snow", `${Math.round(c.snowTop / .0254)} in deep at the summit`);
+  $("facts").replaceChildren(...facts.flatMap(([k, v]) => { const a = document.createElement("dt"), b = document.createElement("dd"); a.textContent = k; b.textContent = v; return [a, b]; }));
+}
+async function readWeather() {
+  lastRead = Date.now();
+  try { reads = await readings(); document.body.dataset.weather = reads.summit.length; }
+  catch (e) { console.error(e); if (!reads) note("The summit report did not load. It will try again."); lastRead -= 9 * 6e4; }
+  applyWeather();
+}
+function setLive(v) { live = v; if (v && !reads) readWeather(); applyWeather(); }
+function weatherControls() {
+  document.querySelectorAll("[data-sky]").forEach((b) => { b.onclick = () => setLive(b.dataset.sky === "live"); });
+  $("skyfold").onclick = () => $("skyfold").setAttribute("aria-expanded", !$("sky").classList.toggle("folded"));
+  $("when").oninput = () => { const h = +$("when").value; when = h > -.1 ? null : Date.now() + h * 36e5; $("ago").textContent = when ? `${clock(when)}` : "Now"; applyWeather(); };
+  $("when").addEventListener("pointerup", () => $("when").blur());
+  setInterval(() => { if (!live) return; if (Date.now() - lastRead > 10 * 6e4) readWeather(); else applyWeather(); }, 20000);
 }
 
 async function start() {
@@ -689,7 +814,7 @@ async function start() {
   state.yaw = Math.atan2(-(c[0] - p[0]), c[1] - p[1]); jump(...p);
   me.position.set(state.x, ground(state.x, state.n), -state.n);
   orbit.target.copy(me.position); overCam.position.copy(me.position).add(new THREE.Vector3(0, 430, 330));
-  controls(); layout(); requestAnimationFrame(frame); mark("drawn");
+  controls(); weatherControls(); setLive(true); layout(); requestAnimationFrame(frame); mark("drawn");
   range.then((all) => {
     if (all !== map) merge(all);
     mark("range"); document.body.dataset.trails = net.names.length;

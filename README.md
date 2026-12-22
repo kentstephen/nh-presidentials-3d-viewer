@@ -18,15 +18,18 @@ Then go to http://127.0.0.1:8137/. It needs an internet connection, and was test
 
 | Control | What it does |
 |---|---|
-| Up / W, Down / S | Walk toward where you are facing, or back |
-| Left / A, Right / D, or drag the ground view | Look around |
+| W, S | Walk toward where you are facing, or back |
+| A, D, or drag the ground view | Look around |
+| Arrows | Work on the map you last clicked: slide the overhead one, or walk and look in the other |
+| B | Bring the overhead map back to the person |
 | Space | Walk along the trail, or stop |
 | Click the overhead map | Go to that trail or spot |
 | `/` | Search trails, summits and huts |
 | 1 to 9 | Take a branch where trails meet |
+| C | Live conditions, or a clear summer day |
 | P, L, T, H, F | Both views, labels, lidar points, hide cards, full screen |
 
-Up follows the trail you are facing. Turn well away from it and you walk onto open ground. The pace follows Tobler's hiking function, so climbs are slower.
+Walking follows the trail you are facing. Turn well away from it and you walk onto open ground. The pace follows Tobler's hiking function, so climbs are slower.
 
 ## How it works
 
@@ -38,6 +41,9 @@ Everything is read live by the browser. No data is stored in this repository.
 | Bare ground | NH GRANIT lidar elevation model, with USGS 3DEP as a fallback |
 | Aerial photos | NAIP 2023 from NH GRANIT, and USGS NAIP Plus for the distance and past the state line |
 | Trails, water, buildings, summits | OpenStreetMap |
+| Wind, temperature, cloud, sight, snow depth | Hourly reports from the summit of Mount Washington (KMWN), through the National Weather Service |
+| Underside of the cloud | Whitefield and Berlin airports (KHIE, KBML) |
+| Snow depth in the valley | NOHRSC snow analysis, 1 km |
 
 - Ground comes in four nested squares that follow the person: 123 km wide at 320 m, 24 km at 48 m, 3 km at 6 m, and 768 m at 1 m. Each one eases onto the next at its edge in height, lighting and photo, so no line shows between them.
 - You can go anywhere the lidar covers, from Franconia to the Canadian border and into Maine. Places without lidar are grayed out from above, and walking stops there.
@@ -50,15 +56,22 @@ Everything is read live by the browser. No data is stored in this repository.
 | `data.js` | Live data readers |
 | `ground.js` | The nested ground squares, drawn as one surface |
 | `points.js` | Foliage and trunks from the lidar |
+| `weather.js` | Reads the stations and works out the conditions |
+| `air.js` | Cloud layer, falling and blowing snow |
 | `lidar.worker.js` | Lidar tile unpacking and sorting, off the main thread |
 | `trails.js` | Trail network and junctions |
 | `tread.js` | Moves trails onto the path in the photo |
+
+## Live conditions
+
+The slider covers the last day. What is reported: wind, temperature, how far the observers can see, falling and blowing snow, snow depth at the summit, and the top and underside of a cloud layer below the summit. What is worked out or invented: the shapes in the cloud, where the snow is scoured or drifted (from wind direction and slope), snow depth between the valley and the summit, and ice on the lakes (after a day averaging below -3 C at the summit).
 
 ## Limits
 
 - This is a prototype and not for navigation or rescue.
 - Aerial lidar sees treetops better than trunks, so trunks are placed by guess under each treetop.
 - Past the New Hampshire line the ground and photos come from slower national servers.
+- Conditions are hourly and from a few places. Mountain weather differs over short distances.
 - The sky, water ripples and fine ground texture are generated.
 - The first visit can take 20 to 30 seconds to load trails beyond the lakes. The browser then keeps them for a week.
 
