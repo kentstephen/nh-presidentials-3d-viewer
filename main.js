@@ -1,12 +1,13 @@
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { Reflector } from "three/addons/objects/Reflector.js";
-import { heights, photo, osmNear, osmRange, lidar } from "./data.js";
+import { heights, photo, osmNear, osmBox, RANGE, tileAt, lidar, coverage, toLocal } from "./data.js";
+import { LEVELS, NEAR, N, NOISE, ground, relay, setLevel, levelAt, uniforms as land } from "./ground.js";
+import { foliage, prepare, keep } from "./points.js";
 import { network, dense, smooth, angle, Line } from "./trails.js";
 
 const $ = (id) => document.getElementById(id);
-const EYE = 1.7, NEAR = 384, MID = 1536, FAR = 12288, N = 769;
-const AOI = { w: -6550, e: 7000, s: -6530, n: 9560 }; // the mapped area, meters from the lakes
+const EYE = 1.7;
 const OVER = 1, GROUND = 2; // layers seen by only one camera
 const say = (t) => { $("status").textContent = t; };
 const state = { view: innerWidth > innerHeight ? "both" : "ground", x: 0, n: 0, yaw: 0, eye: 0, pitch: -0.05, edge: null, s: 0, dir: 1, free: 0, walking: false, pace: 4, keys: new Set() };
@@ -22,11 +23,6 @@ const sun = new THREE.DirectionalLight(0xfff3dd, 2.4);
 sun.position.copy(SUN);
 scene.add(sun, new THREE.HemisphereLight(0xdcebfa, 0x8a8470, 1.7));
 const time = { value: 0 };
-
-const NOISE = `
-float h21(vec2 p){uvec2 q=uvec2(ivec2(p))*uvec2(1597334673u,3812015801u);return float((q.x^q.y)*1597334673u)/4294967295.;}
-float vn(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(h21(i),h21(i+vec2(1,0)),f.x),mix(h21(i+vec2(0,1)),h21(i+vec2(1,1)),f.x),f.y);}
-float fbm(vec2 p){float a=.5,s=0.;for(int i=0;i<5;i++){s+=a*vn(p);p=p*2.03+17.1;a*=.5;}return s;}`;
 
 const sky = new THREE.Mesh(new THREE.SphereGeometry(40000, 48, 24), new THREE.ShaderMaterial({
   side: THREE.BackSide, depthWrite: false, depthTest: false, uniforms: { sun: { value: SUN }, haze: { value: HAZE }, time },
@@ -45,49 +41,7 @@ overCam.layers.enable(OVER);
 const eyeCam = new THREE.PerspectiveCamera(60, 1, 0.3, 90000);
 eyeCam.layers.enable(GROUND); eyeCam.rotation.order = "YXZ";
 const orbit = new OrbitControls(overCam, $("over"));
-Object.assign(orbit, { maxPolarAngle: 1.25, minDistance: 60, maxDistance: 9000, enableDamping: true });
-
-// Coarser ground steps aside where finer ground is showing: holes are (x, z, half size, cell)
-const holes = { far: [new THREE.Vector4(), new THREE.Vector4()], mid: [new THREE.Vector4(), new THREE.Vector4()] };
-function terrain(g, img, hole, drop) {
-  const { n, half, step, z, cx, cn } = g, pos = new Float32Array(n * n * 3), uv = new Float32Array(n * n * 2), idx = new Uint32Array((n - 1) * (n - 1) * 6);
-  for (let j = 0, o = 0; j < n; j++) for (let i = 0; i < n; i++, o++) {
-    const x = cx + i * step - half, q = j * step - half - cn;
-    pos[o * 3] = x; pos[o * 3 + 1] = z[o] - (drop ? drop(x, -q) : 0); pos[o * 3 + 2] = q;
-    uv[o * 2] = i / (n - 1); uv[o * 2 + 1] = 1 - j / (n - 1);
-  }
-  for (let j = 0, k = 0; j < n - 1; j++) for (let i = 0; i < n - 1; i++) {
-    const a = j * n + i;
-    idx[k++] = a; idx[k++] = a + n; idx[k++] = a + 1; idx[k++] = a + 1; idx[k++] = a + n; idx[k++] = a + n + 1;
-  }
-  const geo = new THREE.BufferGeometry();
-  geo.setAttribute("position", new THREE.BufferAttribute(pos, 3));
-  geo.setAttribute("uv", new THREE.BufferAttribute(uv, 2));
-  geo.setIndex(new THREE.BufferAttribute(idx, 1)); geo.computeVertexNormals();
-  // ImageBitmaps ignore flipY, so flip through the texture transform
-  const tex = new THREE.Texture(img);
-  tex.flipY = false; tex.repeat.y = -1; tex.offset.y = 1;
-  tex.wrapT = THREE.ClampToEdgeWrapping; tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = renderer.capabilities.getMaxAnisotropy(); tex.needsUpdate = true;
-  const mat = new THREE.MeshLambertMaterial({ map: tex });
-  mat.customProgramCacheKey = () => hole ? "coarse" : "fine";
-  mat.onBeforeCompile = (s) => { // rock and grass grain close to the eye, where the photo runs out
-    if (hole) s.uniforms.hole = { value: hole };
-    s.vertexShader = s.vertexShader.replace("#include <common>", "#include <common>\nvarying vec3 wp;" + (hole ? "uniform vec4 hole[2];" : ""))
-      .replace("#include <begin_vertex>", "#include <begin_vertex>\nwp=position;" + (hole ? "for(int i=0;i<2;i++){vec2 h=abs(wp.xz-hole[i].xy);if(max(h.x,h.y)<hole[i].z)transformed.y-=hole[i].w*.6;}" : ""));
-    s.fragmentShader = s.fragmentShader.replace("#include <common>", "#include <common>\nvarying vec3 wp;" + (hole ? "uniform vec4 hole[2];" : "") + NOISE)
-      .replace("#include <map_fragment>", `${hole ? "for(int i=0;i<2;i++){vec2 h=abs(wp.xz-hole[i].xy);if(max(h.x,h.y)<hole[i].z-hole[i].w*1.5)discard;}" : ""}
-      #include <map_fragment>
-      float dist=length(wp-cameraPosition),near=1.-smoothstep(15.,90.,dist);
-      if(near>0.){vec2 q=wp.xz+wp.y*vec2(.7,.5);
-      float g=fbm(q*2.3),f=fbm(q*13.),c=smoothstep(.0,.09,abs(fbm(q*1.6+9.)-.5));
-      float fine=1.-smoothstep(4.,28.,dist);
-      diffuseColor.rgb*=mix(1.,(.5+1.*g)*mix(1.,.35+1.35*f,.75)*mix(.72,1.,c),near)*mix(1.,.72+.56*vn(q*70.),fine);}`);
-  };
-  const m = new THREE.Mesh(geo, mat);
-  m.frustumCulled = false;
-  return m;
-}
+Object.assign(orbit, { maxPolarAngle: 1.25, minDistance: 60, maxDistance: 45000, enableDamping: true });
 
 const inside = (x, n, ring) => {
   let c = false;
@@ -163,7 +117,7 @@ function strip(lines, color, width, lift, layer, opacity, gap) {
   };
   return m;
 }
-const drop = (m) => { if (!m) return; m.removeFromParent(); m.traverse((o) => { o.geometry?.dispose(); if (o.material && o.material !== splat) { o.material.map?.dispose(); o.material.dispose(); } o.getRenderTarget?.().dispose(); }); };
+const drop = (m) => { if (!m) return; m.removeFromParent(); m.traverse((o) => { if (!o.isInstancedMesh) o.geometry?.dispose(); else o.dispose(); if (o.material && !keep.has(o.material)) { o.material.map?.dispose(); o.material.dispose(); } o.getRenderTarget?.().dispose(); }); };
 
 let tags = [];
 function tag(text, x, n, lift, kind, panes, line) {
@@ -177,8 +131,8 @@ function tag(text, x, n, lift, kind, panes, line) {
 }
 const drapeTags = () => tags.forEach((t) => t.p.set(t.x, ground(t.x, t.n) + t.lift, -t.n));
 
-let net, features = [], here, far, mid, detail; // here: the named trail the slider covers
-const ground = (x, n) => (detail?.grid.has(x, n) ? detail.grid : mid?.has(x, n) ? mid : far).at(x, n);
+let net, features = [], here, detail; // here: the named trail the slider covers
+let covered = () => true; // is there lidar here?
 
 function person() {
   const g = new THREE.Group(), blue = new THREE.MeshBasicMaterial({ color: 0x0b62b0, depthTest: false, transparent: true });
@@ -198,7 +152,12 @@ function hut(ring, points, ground, group) {
   const xs = ring.map((p) => p[0]), ns = ring.map((p) => p[1]);
   const pts = points.filter((p) => inside(p[0], p[1], ring) && p[2] > ground(p[0], p[1]) + 1.5);
   if (pts.length < 8) return;
-  const top = (x, n) => { let s = 0, w = 0; for (const p of pts) { const q = 1 / ((p[0] - x) ** 2 + (p[1] - n) ** 2 + .15) ** 2; s += q * p[2]; w += q; } return s / w; };
+  // The upper returns nearby, short of the highest: a mast does not pull the roof into a tent, nor a wall drag its edge down
+  const top = (x, n) => {
+    let near = [];
+    for (let r = 1.3; near.length < 5 && near.length < pts.length; r *= 1.7) near = pts.filter((p) => (p[0] - x) ** 2 + (p[1] - n) ** 2 < r * r).map((p) => p[2]);
+    return near.sort((a, b) => a - b)[Math.floor(near.length * .75)];
+  };
   const wall = [], roof = [], edge = dense([...ring, ring[0]], 1);
   for (let i = 1; i < edge.length; i++) {
     const [a, b] = edge[i - 1], [c, d] = edge[i], t = top(a, b), u = top(c, d);
@@ -217,108 +176,77 @@ function hut(ring, points, ground, group) {
   }
 }
 
-let splat;
-function addPoints(a, { grid, surface, lakes, huts, mesh, clouds }) {
-  const pos = [], tall = [];
-  for (let i = 0; i < a.length; i += 4) {
-    const x = a[i], n = a[i + 1], z = a[i + 2], c = a[i + 3], h = z - grid.at(x, n);
-    if (c === 7 || c === 18 || h > 25) continue;
-    const hit = huts.find((r) => x > r.box[0] - 1 && x < r.box[1] + 1 && n > r.box[2] - 1 && n < r.box[3] + 1);
-    if (hit) { hit.points.push([x, n, z]); if (inside(x, n, hit.ring)) continue; }
-    if (h < .25 || lakes.some((l) => inside(x, n, l.ring))) continue;
-    const o = Math.round(NEAR - n + grid.cn) * N + Math.round(x - grid.cx + NEAR);
-    surface[o] = Math.max(surface[o], h);
-    if (h < .6) continue; // low returns are rocks and turf: they shape the ground instead (see roughen)
-    // One return stands for a tuft: fill around it and down toward the ground
-    for (let k = 0; k < 4; k++) {
-      const r = k ? .32 : 0, f = k ? 1 - k * .24 : 1;
-      pos.push(x + (Math.random() - .5) * 2 * r, z - h * (1 - f), -n + (Math.random() - .5) * 2 * r); tall.push(h * f);
-    }
-  }
-  if (!pos.length) return 0;
-  const g = new THREE.BufferGeometry();
-  g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
-  g.setAttribute("tall", new THREE.Float32BufferAttribute(tall, 1));
-  splat ||= new THREE.ShaderMaterial({
-    uniforms: { map: { value: null }, mid: { value: new THREE.Vector2() }, px: { value: 1 }, extent: { value: NEAR }, haze: { value: HAZE } },
-    vertexShader: `attribute float tall;uniform sampler2D map;uniform float px,extent;uniform vec2 mid;varying vec3 c;varying float d;
-    #include <common>
-    void main(){vec4 m=modelViewMatrix*vec4(position,1.);d=-m.z;
-    c=texture2D(map,(position.xz-mid+extent)/(2.*extent)).rgb*(.42+.6*smoothstep(0.,2.,tall));
-    gl_Position=projectionMatrix*m;gl_PointSize=distance(position,cameraPosition)<1.6?0.:clamp(px*.42/max(d,.1),1.5,110.);
-    }`,
-    fragmentShader: `varying vec3 c;varying float d;uniform vec3 haze;${NOISE}
-    void main(){vec2 q=gl_PointCoord*2.-1.;float r=length(q);
-    if(r>.25+.75*vn(q*7.+c.xy*90.+50.))discard;
-    gl_FragColor=vec4(mix(c*(1.18-.4*q.y-.25*r),haze,1.-exp(-d*d*2.5e-9)),1.);
-    #include <colorspace_fragment>
-    }`,
-  });
-  clouds.add(new THREE.Points(g, splat));
-  return tall.length / 4;
-}
-
-// Lift the smoothed bare ground by the low lidar returns, so boulders are part of it. Trails stay clear.
-function roughen({ mesh, surface, grid, lakes }, lines) {
-  const p = mesh.geometry.attributes.position, clear = new Uint8Array(N * N);
-  for (const l of [...lines, ...lakes.map((q) => q.ring)]) for (const [x, n] of dense(l, 1)) {
-    const i = Math.round(x - grid.cx + NEAR), j = Math.round(NEAR - n + grid.cn);
-    for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) if (i + a >= 0 && i + a < N && j + b >= 0 && j + b < N) clear[(j + b) * N + i + a] = 1;
-  }
-  for (let o = 0; o < N * N; o++) if (surface[o] && !clear[o]) p.array[o * 3 + 1] += Math.min(surface[o], .9) * .8;
-  p.needsUpdate = true; mesh.geometry.computeVertexNormals();
-}
-
 const middle = (g) => [g.reduce((a, p) => a + p[0], 0) / g.length, g.reduce((a, p) => a + p[1], 0) / g.length];
 const inBox = (l, cx, cn, half) => l.some(([x, n]) => Math.max(Math.abs(x - cx), Math.abs(n - cn)) < half);
 
+// What stands in the fine square, a meter a cell: 1 lake, 2 on a trail, 4 in a building, 8 beside one
+function marks(grid, lakes, huts, lines) {
+  const mask = new Uint8Array(N * N);
+  const fill = (ring, pad, bit) => {
+    const xs = ring.map((p) => p[0]), ns = ring.map((p) => p[1]);
+    for (let n = Math.ceil(Math.min(...ns) - pad); n <= Math.max(...ns) + pad; n++) for (let x = Math.ceil(Math.min(...xs) - pad); x <= Math.max(...xs) + pad; x++) {
+      if (!grid.has(x, n) || !(pad || inside(x, n, ring))) continue;
+      mask[Math.round(NEAR - n + grid.cn) * N + Math.round(x - grid.cx + NEAR)] |= bit;
+    }
+  };
+  lakes.forEach((l) => fill(l.ring, 0, 1)); huts.forEach((h) => { fill(h.ring, 2, 8); fill(h.ring, 0, 4); });
+  for (const l of lines) for (const [x, n] of dense(l, 1)) for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) {
+    const i = Math.round(x - grid.cx + NEAR) + a, j = Math.round(NEAR - n + grid.cn) + b;
+    if (i >= 0 && i < N && j >= 0 && j < N) mask[j * N + i] |= 2;
+  }
+  return mask;
+}
+
 // Fine ground, water, huts and lidar in a square around the person
-let turn = 0, asked = null, midAsked = null, trouble = 0;
+let turn = 0, asked = null, trouble = 0, arrived, nearby = new Promise((ok) => { arrived = ok; });
+const pointsOn = () => $("pts").getAttribute("aria-pressed") === "true";
 async function loadDetail(cx, cn) {
   const id = ++turn;
-  asked = [cx, cn];
+  asked = [cx, cn]; arrived(); nearby = new Promise((ok) => { arrived = ok; });
   say("Reading the ground here");
   try {
-    if (!mid || Math.max(Math.abs(cx - mid.cx), Math.abs(cn - mid.cn)) > MID - NEAR - 200) loadMid(cx, cn);
-    const [grid, img] = await Promise.all([heights(NEAR, N, cx, cn), photo(NEAR, 2560, cx, cn)]);
+    const [grid, img] = await Promise.all([heights(NEAR, N, cx, cn), photo(NEAR, LEVELS[3].px, cx, cn)]);
     if (id !== turn) return;
     fitTrails(img, cx, cn);
-    const d = { grid, group: new THREE.Group(), clouds: new THREE.Group(), surface: new Float32Array(N * N), points: 0 };
+    const d = { grid, group: new THREE.Group(), clouds: new THREE.Group(), lift: new Float32Array(N * N) };
     d.lakes = features.filter((f) => f.tags.natural === "water" && f.geom.length > 3 && f.geom.every(([x, n]) => grid.has(x, n))).map((f) => {
       const shore = dense(f.geom, 1).map(([x, n]) => grid.at(x, n)).sort((a, b) => a - b);
       return { ring: f.geom, y: shore[Math.floor(shore.length * .15)] + .05 };
     });
     d.huts = features.filter((f) => f.tags.building && f.geom.length > 3 && f.geom.every(([x, n]) => grid.has(x, n))).map((f) => {
       const xs = f.geom.map((p) => p[0]), ns = f.geom.map((p) => p[1]);
-      return { ring: f.geom.slice(0, -1), box: [Math.min(...xs), Math.max(...xs), Math.min(...ns), Math.max(...ns)], points: [] };
+      return { ring: f.geom.slice(0, -1), box: [Math.min(...xs) - 1, Math.max(...xs) + 1, Math.min(...ns) - 1, Math.max(...ns) + 1], points: [] };
     });
-    d.mesh = terrain(grid, img, null, d.lakes.length ? (x, n) => { const l = d.lakes.find((q) => inside(x, n, q.ring)); return l ? Math.max(0, grid.at(x, n) - l.y + .7) : 0; } : null);
-    d.group.add(d.mesh, d.clouds);
+    const lines = net.edges.map((e) => e.pts).filter((l) => inBox(l, cx, cn, NEAR)), mask = marks(grid, d.lakes, d.huts, lines);
+    for (const l of d.lakes) for (let o = 0; o < N * N; o++) if (mask[o] & 1) { const x = cx + o % N - NEAR, n = cn + NEAR - (o / N | 0); if (inside(x, n, l.ring)) d.lift[o] = -Math.max(0, grid.z[o] - l.y + .7); }
     d.lakes.forEach((l) => lake(l.ring, l.y, d.group));
-    d.clouds.visible = $("pts").getAttribute("aria-pressed") === "true";
-    const lines = net.edges.map((e) => e.pts).filter((l) => inBox(l, cx, cn, NEAR));
+    d.group.add(d.clouds); d.clouds.visible = pointsOn();
+    const bare = grid.z.slice();
     const show = () => {
       if (detail === d) return;
       drop(detail?.group); detail = d; scene.add(d.group);
-      holes.mid[0].set(cx, -cn, NEAR, 1.5); holes.far[1].set(cx, -cn, NEAR, 1.5);
+      setLevel(3, grid, img, scene, renderer, d.lift);
       const paint = strip(lines.map((l) => l.filter(([x, n]) => grid.has(x, n))).filter((l) => l.length > 1), 0xffe27a, .55, .06, GROUND, .35, 1);
       paint.drape((x, n) => grid.at(x, n)); d.group.add(paint);
       drapeAll();
     };
     // Keep the old square while the person is still on it; otherwise show the new ground bare, then fill it
     if (!detail?.grid.has(state.x, state.n)) show();
-    const res = await lidar(NEAR - 1, cx, cn, (pts, done, total) => {
-      if (id !== turn) return;
-      if (pts) d.points += addPoints(pts, d);
+    const res = await lidar("near", { half: NEAR, cx, cn, grid: { ...grid, z: bare }, mask, deepest: 12 }, (done, total) => {
       say(`Reading lidar: ${done} of ${total} tiles`);
       if (!detail?.grid.has(state.x, state.n)) show();
     });
     if (id !== turn) return;
-    roughen(d, lines);
+    // Low returns raise the smoothed bare ground, so boulders are part of it. Trails and shores stay clear.
+    for (let o = 0; o < N * N; o++) if (res.low[o] && !mask[o]) d.lift[o] += res.low[o] * .8;
+    for (let i = 0; i < res.huts.length; i += 3) { const [x, n, z] = res.huts.subarray(i, i + 3); d.huts.find((h) => x > h.box[0] && x < h.box[1] && n > h.box[2] && n < h.box[3])?.points.push([x, n, z]); }
     d.huts.forEach((h) => hut(h.ring, h.points, (x, n) => grid.at(x, n), d.group));
-    show();
+    d.clouds.add(foliage(res, true, (x, n) => grid.at(x, n), GROUND));
+    if (detail === d) relay(3); else show();
+    arrived();
     say(res.failed ? `${res.failed} of ${res.total} lidar tiles did not load here.` : "");
-    Object.assign(document.body.dataset, { ready: +(document.body.dataset.ready || 0) + 1, points: d.points, tiles: res.total, failed: res.failed });
+    const count = res.chunks.reduce((s, c) => s + c.pos.length / 3, 0);
+    Object.assign(document.body.dataset, { ready: +(document.body.dataset.ready || 0) + 1, points: count, trees: res.trees.length / 3, tiles: res.total, failed: res.failed });
   } catch (e) {
     if (id !== turn) return;
     console.error(e); say(`The fine ground here did not load (${e.message}). Trying again.`);
@@ -340,23 +268,59 @@ function fitTrails(img, cx, cn) {
 }
 let trailPaint;
 const paintTrails = () => { const m = strip(net.edges.map((e) => e.pts), 0xffe27a, 1, 0, OVER, .95, 4); m.drape(); return m; };
-let midMesh;
-async function loadMid(cx, cn) {
-  if (midAsked && midAsked[0] === cx && midAsked[1] === cn) return;
-  const key = midAsked = [cx, cn];
+// The coarser squares follow too, each once the person nears the edge of the last. Whole steps, so the servers can reuse their work.
+const REACH = [15000, 4500, 900], STEP = [15000, 3000, 300], wanted = [], wait = [0, 0, 0];
+let woods; // tufts over the 3 km square, from the top of the lidar index
+async function follow(k) {
+  const { half, n: size, px } = LEVELS[k], cx = Math.round(state.x / STEP[k]) * STEP[k], cn = Math.round(state.n / STEP[k]) * STEP[k], key = wanted[k] = [cx, cn];
   try {
-    const [g, img] = await Promise.all([heights(MID, 513, cx, cn), photo(MID, 2560, cx, cn)]);
-    if (key !== midAsked) return;
-    drop(midMesh); mid = g; scene.add(midMesh = terrain(g, img, holes.mid));
-    holes.far[0].set(cx, -cn, MID, 25);
-    drapeAll();
-  } catch (e) { console.error(e); if (key === midAsked) midAsked = null; }
+    const [g, img] = await Promise.all([heights(half, size, cx, cn), photo(half, px, cx, cn, k === 0)]);
+    if (key !== wanted[k]) return;
+    setLevel(k, g, img, scene, renderer); if (k === 0) paintCover();
+    drapeAll(); document.body.dataset["level" + k] = "in";
+    if (k !== 2) return;
+    await nearby; // the ground at the person's feet first
+    if (key !== wanted[k]) return;
+    const res = await lidar("wide", { half: half - 1, cx, cn, grid: g, deepest: 9 });
+    if (key !== wanted[k]) return;
+    drop(woods); scene.add(woods = foliage(res, false)); woods.visible = pointsOn();
+    document.body.dataset.woods = res.chunks.reduce((s, c) => s + c.pos.length / 3, 0);
+  } catch (e) { console.error(e); if (key === wanted[k]) { wanted[k] = null; wait[k] = performance.now() + 8000; } }
+}
+function followAll(now) {
+  for (let k = 0; k < 3; k++) if (now > wait[k] && (!wanted[k] || Math.max(Math.abs(state.x - wanted[k][0]), Math.abs(state.n - wanted[k][1])) > REACH[k])) follow(k);
+}
+function paintCover() {
+  const S = 160, { cx, cn, half } = levelAt(0).grid, a = new Uint8Array(S * S * 4);
+  for (let j = 0; j < S; j++) for (let i = 0; i < S; i++) a.fill(covered(cx - half + (i + .5) / S * 2 * half, cn + half - (j + .5) / S * 2 * half) ? 255 : 0, (j * S + i) * 4, (j * S + i) * 4 + 4);
+  const t = new THREE.DataTexture(a, S, S); t.minFilter = t.magFilter = THREE.LinearFilter; t.needsUpdate = true;
+  land.cover.value.dispose(); land.cover.value = t;
+}
+// More of the trail map as the person nears the edge of what is loaded
+const boxes = [RANGE], known = new Map(); let fetching = false, later = 0;
+async function moreTrails(now) {
+  if (fetching || now < later || !document.body.dataset.range) return;
+  const M = 2500, spots = [[0, 0], [M, 0], [-M, 0], [0, M], [0, -M]].map(([a, b]) => [state.x + a, state.n + b]);
+  const has = ([x, n]) => boxes.some(([s, w, e, r]) => { const [a, b] = toLocal(s, w), [c, d] = toLocal(e, r); return x >= a && x <= c && n >= b && n <= d; });
+  const spot = spots.find((p) => covered(...p) && !has(p));
+  if (!spot) { later = now + 700; return; }
+  fetching = true; const b = tileAt(...spot);
+  try {
+    say("Reading more trails"); merge(await osmBox(b)); boxes.push(b); say("");
+    document.body.dataset.trails = net.names.length; document.body.dataset.boxes = boxes.length;
+  } catch (e) { console.error(e); later = performance.now() + 30000; note("The trail map for this area did not load. It will try again."); }
+  fetching = false;
+}
+function merge(list) {
+  for (const f of list) known.set(f.id, f);
+  const old = [state.yaw, state.eye]; useMap([...known.values()]); [state.yaw, state.eye] = old;
+  asked = null; // redo the fine ground with every trail and lake on it
 }
 
 const overStrips = new THREE.Group();
 let chosen;
 scene.add(overStrips);
-function drapeAll() { if (!far) return; overStrips.children.forEach((m) => m.drape()); drapeTags(); }
+function drapeAll() { if (!levelAt(1)) return; overStrips.children.forEach((m) => m.drape()); drapeTags(); }
 
 // Everything that comes from the map: trails, streams, the railway and names
 function useMap(list) {
@@ -403,7 +367,8 @@ function snap(r, facing) {
   return true;
 }
 function jump(x, n, look) {
-  Object.assign(state, { x: Math.min(Math.max(x, AOI.w), AOI.e), n: Math.min(Math.max(n, AOI.s), AOI.n), edge: null, free: 0, lean: undefined });
+  if (!covered(x, n)) { note("No lidar there"); return; }
+  Object.assign(state, { x, n, edge: null, free: 0, lean: undefined });
   if (snap(12)) state.yaw = state.edge.yaw(state.s, state.dir);
   if (look !== undefined) state.yaw = look;
   state.eye = state.yaw;
@@ -419,11 +384,12 @@ function advance(d, heading, hold) {
   }
   if (!state.edge) {
     const x = state.x - Math.sin(heading) * d, n = state.n + Math.cos(heading) * d;
-    if (wet(x, n) || x < AOI.w || x > AOI.e || n < AOI.s || n > AOI.n) return false;
+    if (wet(x, n) || !covered(x, n)) return false;
     state.x = x; state.n = n; state.free -= d;
     if (state.free <= 0) snap(1.5 + d, heading);
     return true;
   }
+  if (!covered(...state.edge.at(state.s + state.dir * d))) return false;
   let turned = 0;
   for (let guard = 0; d > 0 && guard < 20; guard++) {
     const e = state.edge, left = state.dir > 0 ? e.len - state.s : state.s, before = e.yaw(state.s, state.dir);
@@ -487,8 +453,8 @@ function drawPane(id, cam) {
   if (cam === eyeCam) cam.fov = 2 * Math.atan(Math.tan(36 * Math.PI / 180) / Math.max(cam.aspect, .8)) * 180 / Math.PI;
   cam.updateProjectionMatrix(); cam.updateMatrixWorld();
   sky.position.copy(cam.position);
-  if (splat && detail) { splat.uniforms.map.value = detail.mesh.material.map; splat.uniforms.mid.value.set(detail.grid.cx, -detail.grid.cn); }
-  if (splat) splat.uniforms.px.value = r.height * renderer.getPixelRatio() * cam.projectionMatrix.elements[5] / 2;
+  const from = cam === overCam; scene.fog.density = from ? 1.1e-5 : 5e-5; land.above.value = from ? 1 : 0;
+  prepare(r.height * renderer.getPixelRatio() * cam.projectionMatrix.elements[5] / 2, HAZE, scene.fog.density, SUN);
   renderer.setViewport(r.left, innerHeight - r.bottom, r.width, r.height);
   renderer.setScissor(r.left, innerHeight - r.bottom, r.width, r.height);
   renderer.render(scene, cam);
@@ -517,7 +483,7 @@ function frame(now) {
     const slope = (ground(state.x - Math.sin(way) * 3, state.n + Math.cos(way) * 3) - ground(state.x, state.n)) / 3;
     const mps = 6 * Math.exp(-3.5 * Math.abs(slope + .05)) / 3.6 * (state.edge ? 1 : .6); // Tobler's hiking pace, slower off trail
     const moved = advance(Math.max(mps, .25) * state.pace * dt, state.yaw + back, hold);
-    if (!moved && state.walking) { walk(false); note(state.edge ? "The trail ends here" : "Water ahead"); }
+    if (!moved && state.walking) { walk(false); note(!covered(state.x - Math.sin(way) * 60, state.n + Math.cos(way) * 60) ? "The lidar ends here" : state.edge ? "The trail ends here" : "Water ahead"); }
     // with the arrows, the eyes settle toward the trail
     if (go && state.edge && !turnBy) state.yaw += angle(state.edge.yaw(state.s, state.dir) + back, state.yaw) * Math.min(dt * 2, 1);
   }
@@ -525,6 +491,7 @@ function frame(now) {
   const { x, n } = state, y = ground(x, n);
   // fine ground follows, once a jump or a drag has settled
   if (now - quiet > 250 && now > trouble && (!asked || Math.max(Math.abs(x - asked[0]), Math.abs(n - asked[1])) > 170)) loadDetail(Math.round(x), Math.round(n));
+  if (now - quiet > 250) { followAll(now); moreTrails(now); }
   tmp.set(x, y, -n).sub(me.position); overCam.position.add(tmp); orbit.target.add(tmp); // overhead follows
   me.position.set(x, y, -n);
   eyeCam.position.set(x, y + EYE, -n);
@@ -613,7 +580,7 @@ const note = (t) => { say(t); clearTimeout(noted); noted = setTimeout(() => { if
 function pick(e) {
   const r = $("over").getBoundingClientRect();
   const dir = new THREE.Vector3((e.clientX - r.left) / r.width * 2 - 1, 1 - (e.clientY - r.top) / r.height * 2, .5).unproject(overCam).sub(overCam.position).normalize(), o = overCam.position;
-  for (let t = 5; t < 25000; t += Math.max(1, t * .002)) {
+  for (let t = 5; t < 90000; t += Math.max(1, t * .002)) {
     const x = o.x + dir.x * t, n = -(o.z + dir.z * t);
     if (ground(x, n) < o.y + dir.y * t) continue;
     const q = net.near(x, n, Math.min(t * .016, 150));
@@ -635,7 +602,7 @@ function search() {
         jump(a, b, kind === "summit" ? undefined : Math.atan2(-(x - state.x || x - a), n - b));
         if (kind !== "summit") state.yaw = state.eye = Math.atan2(-(x - state.x), n - state.n);
       } };
-    }).filter((h) => h.x > AOI.w && h.x < AOI.e && h.n > AOI.s && h.n < AOI.n)];
+    }).filter((h) => covered(h.x, h.n))];
   const close = () => { list.replaceChildren(); list.hidden = true; box.setAttribute("aria-expanded", false); };
   const mark = () => [...list.children].forEach((e, i) => { e.classList.toggle("sel", i === sel); e.setAttribute("aria-selected", i === sel); if (i === sel) e.scrollIntoView({ block: "nearest" }); });
   const choose = (h) => { if (!h) return; walk(false); h.go(); box.value = ""; close(); box.blur(); };
@@ -678,7 +645,7 @@ function controls() {
   search();
   document.querySelectorAll("[data-view]").forEach((b) => { b.onclick = () => view(b.dataset.view); });
   $("walk").onclick = toggleWalk;
-  $("pts").onclick = () => { const v = $("pts").getAttribute("aria-pressed") !== "true"; $("pts").setAttribute("aria-pressed", v); if (detail) detail.clouds.visible = v; };
+  $("pts").onclick = () => { const v = $("pts").getAttribute("aria-pressed") !== "true"; $("pts").setAttribute("aria-pressed", v); if (detail) detail.clouds.visible = v; if (woods) woods.visible = v; };
   $("pos").oninput = () => { quiet = performance.now(); const l = here, s = $("pos").value / 1000 * l.len; jump(...l.at(s)); const q = net.near(state.x, state.n, 3); state.yaw = state.eye = l.yaw(s, 1); if (q) setTrail(l); };
   $("full").onclick = full;
   addEventListener("keydown", (e) => {
@@ -707,13 +674,14 @@ function controls() {
 async function start() {
   const t0 = performance.now(), mark = (k) => { document.body.dataset[k] = ((performance.now() - t0) / 1000).toFixed(1); };
   say("Reading the range");
-  const range = osmRange(); range.catch(() => {});
-  const [g, img, map] = await Promise.all([heights(FAR, 513), photo(FAR, 2048, 0, 0, true), Promise.any([range, osmNear()])]);
-  far = g; scene.add(terrain(g, img, holes.far));
+  const range = osmBox(); coverage().then((f) => { covered = f; if (levelAt(0)) paintCover(); }).catch(console.error); range.catch(() => {});
+  const [g, img, map] = await Promise.all([heights(LEVELS[1].half, LEVELS[1].n), photo(LEVELS[1].half, LEVELS[1].px), Promise.any([range, osmNear()])]);
+  setLevel(1, g, img, scene, renderer); wanted[1] = [0, 0];
   me = person();
   const fan = [0, 0, 0], ix = [];
   for (let i = 0; i <= 16; i++) { const a = (i / 16 - .5) * 72 * RAD; fan.push(Math.sin(a) * 9, 0, -Math.cos(a) * 9); if (i) ix.push(0, i, i + 1); }
   me.cone.geometry.setAttribute("position", new THREE.Float32BufferAttribute(fan, 3)); me.cone.geometry.setIndex(ix);
+  for (const f of map) known.set(f.id, f);
   useMap(map);
   // Begin on Crawford Path where it passes the upper lake
   const water = features.find((f) => f.tags.name === "Upper Lake of the Clouds"), path = net.names.includes("Crawford Path") ? net.byName("Crawford Path") : net.trail(net.edges[0]);
@@ -723,10 +691,7 @@ async function start() {
   orbit.target.copy(me.position); overCam.position.copy(me.position).add(new THREE.Vector3(0, 430, 330));
   controls(); layout(); requestAnimationFrame(frame); mark("drawn");
   range.then((all) => {
-    if (all !== map) {
-      const old = [state.yaw, state.eye]; useMap(all); [state.yaw, state.eye] = old;
-      asked = null; // redo the fine ground with every trail and lake on it
-    }
+    if (all !== map) merge(all);
     mark("range"); document.body.dataset.trails = net.names.length;
   }).catch((e) => { console.error(e); note("Only the trails near the lakes loaded. Reload to try for the rest."); });
 }

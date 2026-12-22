@@ -1,0 +1,88 @@
+// Lidar returns drawn as foliage: a sprig facing the eye, lit by which side of the crown it is on, colored from the photo.
+import * as THREE from "three";
+import { uniforms as land, GLSL } from "./ground.js";
+
+// Four clumps of foliage drawn once: many small needled twigs, back ones darker. Red is brightness, alpha is shape.
+function sprigs() {
+  const S = 512, c = document.createElement("canvas"), g = c.getContext("2d");
+  c.width = c.height = S * 2; g.lineCap = "round";
+  let seed = 7; const rnd = () => (seed = seed * 16807 % 2147483647) / 2147483647;
+  for (let v = 0; v < 4; v++) {
+    const ox = (v % 2 + .5) * S, oy = ((v >> 1) + .5) * S, twigs = 74;
+    for (let k = 0; k < twigs; k++) {
+      const r = Math.sqrt(rnd()) * S * .36, th = rnd() * 6.283, x0 = ox + Math.cos(th) * r, y0 = oy + Math.sin(th) * r;
+      const a = th + (rnd() - .5) * 1.7, len = S * (.07 + rnd() * .06), bend = (rnd() - .5) * .9, tone = 70 + 130 * (k / twigs) + rnd() * 30;
+      for (let t = 0; t < 1; t += .06) {
+        const d = a + bend * t, x = x0 + Math.cos(d) * len * t, y = y0 + Math.sin(d) * len * t, l = S * .026 * (1.2 - t * .7);
+        for (const s of [-1, 1]) {
+          const e = d + s * (.6 + rnd() * .5), b = Math.min(255, Math.round(tone * (.8 + .3 * t) + rnd() * 25));
+          g.strokeStyle = `rgb(${b},${b},${b})`; g.lineWidth = 1.7 + rnd() * 1.5;
+          g.beginPath(); g.moveTo(x, y); g.lineTo(x + Math.cos(e) * l, y + Math.sin(e) * l); g.stroke();
+        }
+      }
+    }
+  }
+  const t = new THREE.CanvasTexture(c);
+  t.anisotropy = 4;
+  return t;
+}
+
+const shared = { px: { value: 1 }, haze: { value: new THREE.Color() }, thick: { value: 5e-5 }, sun: { value: new THREE.Vector3() } };
+let sprig;
+const make = (fine) => new THREE.ShaderMaterial({
+  alphaToCoverage: true, uniforms: { ...land, ...shared, sprig: { value: sprig ||= sprigs() } }, defines: fine ? { FINE: 1 } : {},
+  vertexShader: `attribute vec4 aux,nrm;uniform float px,above;uniform vec3 sun;varying vec3 c;varying vec3 v;varying float d;${GLSL}
+  void main(){
+  vec4 m=modelViewMatrix*vec4(position,1.);d=-m.z;vec2 p=position.xz;float in3=inside(p,b3),size=aux.x*6.;
+  gl_Position=projectionMatrix*m;
+  // The near and wide sets trade places tuft by tuft across the edge of the fine square
+  #ifdef FINE
+  bool show=aux.z<=in3&&distance(position,cameraPosition)>1.3+size*.5;
+  #else
+  bool show=aux.z>in3&&aux.z<=inside(p,b2);
+  #endif
+  if(!show){gl_Position=vec4(2.,2.,2.,1.);gl_PointSize=0.;return;}
+  vec3 photo=mix(textureLod(m2,at(p,b2),1.5).rgb,textureLod(m3,at(p,b3),3.5).rgb,in3);
+  float lit=.5+.5*dot(normalize(nrm.xyz),sun);
+  c=photo*(.62+.62*lit*lit)*(.84+.32*fract(aux.z*37.));
+  // From above the photo already holds the light and shade; from the ground the crown's depth has to show
+  c*=mix(aux.y,mix(aux.y,1.,.6),above);
+  if(aux.w>.5)c=mix(vec3(dot(photo,vec3(.33))),vec3(.32),.5)*(.5+.7*lit);
+  float s=px*size/max(d,.1);gl_PointSize=clamp(s,1.6,420.);v=vec3(aux.z,aux.w,s);
+  }`,
+  fragmentShader: `uniform sampler2D sprig;uniform vec3 haze;uniform float thick;varying vec3 c;varying vec3 v;varying float d;
+  void main(){
+  vec2 q=gl_PointCoord-.5;float r=length(q),a,lum=1.;
+  if(v.y>.5)a=1.-smoothstep(.4,.5,r);
+  else{
+    float t=v.x*91.,k=floor(fract(v.x*53.)*4.);vec2 u=mat2(cos(t),sin(t),-sin(t),cos(t))*q;
+    vec4 s=texture2D(sprig,(clamp(u,-.49,.49)+.5+vec2(mod(k,2.),floor(k/2.)))*.5);
+    float leaf=clamp((s.a-.38)/max(fwidth(s.a),.001)+.5,0.,1.),far=1.-smoothstep(5.,14.,v.z);
+    a=mix(leaf,1.-smoothstep(.36,.5,r),far);lum=mix(s.r/max(s.a,.05)*1.7,1.,far)*(1.08-.4*q.y);
+  }
+  if(a<.06)discard;
+  gl_FragColor=vec4(mix(c*lum,haze,1.-exp(-d*d*thick*thick)),a);
+  #include <colorspace_fragment>
+  }`,
+});
+const mats = {};
+const bark = new THREE.MeshLambertMaterial({ color: 0x5d5248 }), trunk = new THREE.CylinderGeometry(.35, 1, 1, 6, 1, true).translate(0, .5, 0);
+export const keep = new Set([bark]); // materials shared between squares
+
+export function foliage({ chunks, trees }, fine, height, layer) {
+  const g = new THREE.Group(), mat = mats[fine] ||= make(fine);
+  keep.add(mat);
+  for (const c of chunks) {
+    const b = new THREE.BufferGeometry();
+    b.setAttribute("position", new THREE.BufferAttribute(c.pos, 3));
+    b.setAttribute("aux", new THREE.BufferAttribute(c.aux, 4, true)); b.setAttribute("nrm", new THREE.BufferAttribute(c.nrm, 4, true));
+    g.add(new THREE.Points(b, mat));
+  }
+  if (trees?.length) {
+    const n = trees.length / 3, m = new THREE.InstancedMesh(trunk, bark, n), t = new THREE.Matrix4();
+    for (let i = 0; i < n; i++) { const [x, y, h] = trees.subarray(i * 3, i * 3 + 3), r = .05 + h * .009; t.makeScale(r, h * .86, r).setPosition(x, height(x, y) - .2, -y); m.setMatrixAt(i, t); }
+    m.layers.set(layer); m.frustumCulled = false; g.add(m);
+  }
+  return g;
+}
+export function prepare(px, haze, thick, sun) { shared.px.value = px; shared.haze.value.copy(haze); shared.thick.value = thick; shared.sun.value.copy(sun); }

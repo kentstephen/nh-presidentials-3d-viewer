@@ -32,10 +32,14 @@ const box = (half, x, n) => [CX + (x - half) / K, CY + (n - half) / K, CX + (x +
 export async function heights(half, n, cx = 0, cn = 0) {
   const step = 2 * half / (n - 1);
   const q = `bbox=${box(half + step / 2, cx, cn)}&bboxSR=3857&imageSR=3857&size=${n},${n}&f=image&format=tiff&pixelType=F32&interpolation=RSP_BilinearInterpolation`;
-  const buf = await get(`${DEM}?${q}`, "arrayBuffer", 2).catch(() => get(`${DEM2}?${q}`, "arrayBuffer"));
-  const tif = await fromArrayBuffer(buf);
-  const z = new Float32Array((await (await tif.getImage()).readRasters({ interleave: true })));
-  for (let i = 0; i < z.length; i++) if (!(z[i] > -100 && z[i] < 3000)) z[i] = z[i - 1] || 0;
+  const read = async (url, tries) => { const tif = await fromArrayBuffer(await get(`${url}?${q}`, "arrayBuffer", tries)); return new Float32Array(await (await tif.getImage()).readRasters({ interleave: true })); };
+  const bad = (v) => !(v > -100 && v < 3000);
+  let z = await read(DEM, 2).catch(() => null);
+  if (!z || z.some(bad)) { // the state's model stops at the state line; the national one goes on, slowly
+    const wide = await read(DEM2);
+    if (z) for (let i = 0; i < z.length; i++) { if (bad(z[i])) z[i] = wide[i]; } else z = wide;
+  }
+  for (let i = 0; i < z.length; i++) if (bad(z[i])) z[i] = z[i - 1] || 0;
   return { half, n, step, z, cx, cn, has: (x, north) => Math.abs(x - cx) <= half && Math.abs(north - cn) <= half, at(x, north) {
     const u = Math.min(Math.max((x - cx + half) / step, 0), n - 1.001), v = Math.min(Math.max((half - north + cn) / step, 0), n - 1.001);
     const i = u | 0, j = v | 0, a = u - i, b = v - j, o = j * n + i;
@@ -45,27 +49,37 @@ export async function heights(half, n, cx = 0, cn = 0) {
   } };
 }
 
-export async function photo(half, px, cx = 0, cn = 0, far = false) {
+// The state's photo, with the national one behind it past the state line
+export async function photo(half, px, cx = 0, cn = 0, national = false) {
   const q = `bbox=${box(half, cx, cn)}&bboxSR=3857&imageSR=3857&size=${px},${px}&f=image&format=jpgpng&bandIds=0,1,2`;
-  const urls = far ? [FARPHOTO, PHOTO] : [PHOTO, FARPHOTO];
-  try { return await createImageBitmap(await get(`${urls[0]}?${q}`, "blob", 2)); }
-  catch { return createImageBitmap(await get(`${urls[1]}?${q}`, "blob")); }
+  const back = () => get(`${FARPHOTO}?${q}`, "blob").then((b) => createImageBitmap(b));
+  if (national) return back();
+  const blob = await get(`${PHOTO}?${q}`, "blob", 2).catch(() => null);
+  if (!blob) return back();
+  const img = await createImageBitmap(blob);
+  if (blob.type !== "image/png") return img; // a PNG has empty pixels
+  const c = new OffscreenCanvas(px, px), g = c.getContext("2d");
+  await back().then((b) => g.drawImage(b, 0, 0)).catch(console.error); g.drawImage(img, 0, 0);
+  return c.transferToImageBitmap();
 }
 
 // OpenStreetMap as [{tags, geom: [[x, north], ...]}]. A small area around the lakes comes at once...
 export async function osmNear() {
   const d = await get("https://api.openstreetmap.org/api/0.6/map.json?bbox=-71.3265,44.2535,-71.3080,44.2650", "json");
   const nodes = new Map(d.elements.filter((e) => e.type === "node").map((e) => [e.id, e]));
-  return d.elements.filter((e) => e.tags && e.type !== "relation" && (e.type === "way" || e.tags.natural === "peak")).map((e) => ({ tags: e.tags,
+  return d.elements.filter((e) => e.tags && e.type !== "relation" && (e.type === "way" || e.tags.natural === "peak")).map((e) => ({ id: e.type + e.id, tags: e.tags,
     geom: (e.type === "way" ? e.nodes.map((i) => nodes.get(i)).filter(Boolean) : [e]).map((p) => toLocal(p.lat, p.lon)) }));
 }
-// ...and the whole range follows. These servers are slow, so the browser keeps the reply for a week.
-export async function osmRange() {
-  const b = "44.20,-71.40,44.345,-71.23";
-  const q = `[out:json][timeout:60];(way["highway"~"^(path|footway|track|steps)$"](${b});way["natural"="water"](${b});way["building"]["name"](${b});way["waterway"="stream"]["name"](${b});way["railway"](44.24,-71.36,44.30,-71.29);node["natural"="peak"]["name"](44.18,-71.45,44.36,-71.20););out tags geom;`;
+// ...then the range, then more as the person goes. These servers are slow, so the browser keeps each reply for a week.
+export const RANGE = [44.20, -71.40, 44.345, -71.23]; // south, west, north, east
+export const tileAt = (x, n) => { const lat = toLat(n), lon = toLon(x), s = Math.floor(lat * 10) / 10, w = Math.floor(lon / .15) * .15; return [s, w, s + .1, w + .15].map((v) => +v.toFixed(3)); };
+const toLon = (x) => (x / K + CX) / R / RAD, toLat = (n) => (2 * Math.atan(Math.exp((n / K + CY) / R)) - Math.PI / 2) / RAD;
+export async function osmBox(area = RANGE) {
+  const b = area.join(), rail = area === RANGE ? 'way["railway"](44.24,-71.36,44.30,-71.29);' : "", peaks = area === RANGE ? "44.18,-71.45,44.36,-71.20" : b;
+  const q = `[out:json][timeout:60];(way["highway"~"^(path|footway|track|steps)$"](${b});way["natural"="water"](${b});way["building"]["name"](${b});way["waterway"="stream"]["name"](${b});${rail}node["natural"="peak"]["name"](${peaks}););out tags geom;`;
   const urls = ["https://overpass-api.de/api/interpreter", "https://maps.mail.ru/osm/tools/overpass/api/interpreter"].map((u) => u + "?data=" + encodeURIComponent(q));
   const cache = await caches.open("osm-range").catch(() => null), key = urls[0];
-  const read = (text) => { const d = JSON.parse(text); if (!d.elements.some((e) => e.tags?.highway)) throw new Error("no trails in the reply"); return d.elements.map((e) => ({ tags: e.tags || {}, geom: (e.geometry || [e]).map((p) => toLocal(p.lat, p.lon)) })); };
+  const read = (text) => { const d = JSON.parse(text); if (d.remark || (area === RANGE && !d.elements.some((e) => e.tags?.highway))) throw new Error(d.remark || "no trails in the reply"); return d.elements.map((e) => ({ id: e.type + e.id, tags: e.tags || {}, geom: (e.geometry || [e]).map((p) => toLocal(p.lat, p.lon)) })); };
   const kept = await cache?.match(key);
   if (kept && Date.now() - kept.headers.get("x-read") < 7 * 864e5) return read(await kept.text());
   const [text, map] = await Promise.any(urls.map(async (u) => { const t = await get(u, "text", 3); return [t, read(t)]; }));
@@ -73,12 +87,25 @@ export async function osmRange() {
   return map;
 }
 
-// Lidar in a square, unpacked in a worker. A newer call replaces an older one, whose promise never settles.
-let worker, last = 0, job;
-export function lidar(half, cx, cn, onPoints) {
-  worker ||= Object.assign(new Worker("lidar.worker.js", { type: "module" }), {
-    onmessage: ({ data: m }) => { if (m.id !== last) return; if (m.error) job.no(new Error(m.error)); else if (m.end) job.ok(m); else job.onPoints(m.pts, m.done, m.total); },
-    onerror: (e) => job.no(new Error(e.message || "the lidar reader did not start")),
+// Lidar in a square, unpacked in a worker. A newer call for the same set replaces an older one, whose promise never settles.
+const jobs = {};
+export function lidar(set, { half, cx, cn, grid, mask, deepest }, onTile) {
+  const j = jobs[set] ||= { id: 0 };
+  j.worker ||= Object.assign(new Worker("lidar.worker.js", { type: "module" }), {
+    onmessage: ({ data: m }) => { if (m.id !== j.id) return; if (m.error) j.no(new Error(m.error)); else if (m.end) j.ok(m); else j.onTile?.(m.done, m.total); },
+    onerror: (e) => j.no(new Error(e.message || "the lidar reader did not start")),
   });
-  return new Promise((ok, no) => { job = { ok, no, onPoints }; worker.postMessage({ id: ++last, half, box: box(half, cx, cn), CX, CY, K }); });
+  return new Promise((ok, no) => {
+    Object.assign(j, { ok, no, onTile });
+    j.worker.postMessage({ id: ++j.id, fine: set === "near", deepest, half, cx, cn, mask, box: box(half, cx, cn), CX, CY, K, grid: { z: grid.z, n: grid.n, step: grid.step, half: grid.half } });
+  });
+}
+// Where there is lidar to stand on, from the top of each survey's tile index
+export async function coverage() {
+  const S = "https://s3-us-west-2.amazonaws.com/usgs-lidar-public/";
+  const sets = await Promise.all(["NH_Umbagog_2016", "USGS_LPC_CT_River_Lot6_Winnipesaulee_2015_LAS_2017"].map(async (name) => {
+    const [e, h] = await Promise.all([get(`${S}${name}/ept.json`, "json"), get(`${S}${name}/ept-hierarchy/0-0-0-0.json`, "json")]);
+    return { b: e.bounds, w: (e.bounds[3] - e.bounds[0]) / 256, cells: new Set(Object.keys(h).filter((k) => k.startsWith("8-")).map((k) => k.split("-").slice(1, 3).join())) };
+  }));
+  return (x, n) => { const X = x / K + CX, Y = n / K + CY; return sets.some(({ b, w, cells }) => cells.has(Math.floor((X - b[0]) / w) + "," + Math.floor((Y - b[1]) / w))); };
 }
