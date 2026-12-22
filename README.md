@@ -1,0 +1,63 @@
+# Two views of one walk
+
+A map of the Presidential Range in New Hampshire that plays with who is looking. On the left, the terrain from above. On the right, what a person standing on that spot would see, at 1.7 m eye height. Both are the same 3D scene, so moving in one moves the other.
+
+![The overhead map beside the view from the ground at Lakes of the Clouds](docs/screenshot.jpg)
+
+## Run it
+
+There is no build step and nothing to install. Serve the folder and open it:
+
+```sh
+python3 -m http.server 8137 --bind 127.0.0.1
+```
+
+Then go to http://127.0.0.1:8137/. It needs an internet connection, and was tested in Chrome.
+
+## Getting around
+
+| Control | What it does |
+|---|---|
+| Up / W, Down / S | Walk toward where you are facing, or back |
+| Left / A, Right / D, or drag the ground view | Look around |
+| Space | Walk along the trail, or stop |
+| Click the overhead map | Go to that trail or spot |
+| `/` | Search trails, summits and huts |
+| 1 to 9 | Take a branch where trails meet |
+| P, L, T, H, F | Both views, labels, lidar points, hide cards, full screen |
+
+Up follows the trail you are facing. Turn well away from it and you walk onto open ground. The pace follows Tobler's hiking function, so climbs are slower.
+
+## How it works
+
+Everything is read live by the browser. No data is stored in this repository.
+
+| Data | Source |
+|---|---|
+| Lidar points | USGS 3DEP, `NH_Umbagog_2016`, as Entwine Point Tiles on AWS |
+| Bare ground | NH GRANIT lidar elevation model, with USGS 3DEP as a fallback |
+| Aerial photos | NAIP 2023 from NH GRANIT, and USGS NAIP Plus for the distance |
+| Trails, water, buildings, summits | OpenStreetMap |
+
+- Ground comes in three nested squares: 24 km wide at 48 m, 3 km at 6 m, and 768 m at 1 m. The two finer ones follow the person.
+- Low lidar returns roughen the ground into boulders. Taller ones are drawn as scrub.
+- OpenStreetMap trails can sit a few meters off the photo. Each one is moved onto the worn path the photo shows, and left alone where none shows.
+
+| File | Job |
+|---|---|
+| `main.js` | Scene, movement and controls |
+| `data.js` | Live data readers |
+| `lidar.worker.js` | Lidar tile unpacking, off the main thread |
+| `trails.js` | Trail network and junctions |
+| `tread.js` | Moves trails onto the path in the photo |
+
+## Limits
+
+- This is a prototype and not for navigation or rescue.
+- Aerial lidar sees treetops better than trunks, so forest looks broken from the ground.
+- The sky, water ripples and fine ground texture are generated.
+- The first visit can take 20 to 30 seconds to load trails beyond the lakes. The browser then keeps them for a week.
+
+## Credits
+
+Lidar and elevation: USGS 3D Elevation Program and NH GRANIT. Imagery: USDA NAIP. Map data © OpenStreetMap contributors, available under the Open Database License. Built with three.js, laz-perf and geotiff.js.

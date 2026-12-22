@@ -1,0 +1,78 @@
+/* Colors, glass, cards, buttons and switches from the Earthwork maps */
+:root {
+  --glass: rgba(26, 29, 33, .92); --card: rgba(26, 29, 33, .8); --line: rgba(255, 255, 255, .12); --faint: rgba(255, 255, 255, .18);
+  --text: #e6e9ec; --muted: #9ba5af; --cool: #56b4e9; --sel: rgba(255, 255, 255, .08); --on: #15181b; --rcol: 252px;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; overflow: hidden; background: #0e0e0e; }
+body { user-select: none; -webkit-user-select: none; color: var(--text); font: 14px/1.45 "Instrument Sans", ui-sans-serif, system-ui, sans-serif; font-variant-numeric: tabular-nums; -webkit-font-smoothing: antialiased; }
+#gl { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+.pane { position: fixed; overflow: hidden; touch-action: none; outline: none; }
+#over { cursor: grab; } #ground { cursor: move; }
+.paired #ground { border-left: 2px solid rgba(255, 255, 255, .35); }
+
+.glass { background: var(--glass); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 6px 22px rgba(0, 0, 0, .35); }
+.card.glass { background: var(--card); backdrop-filter: blur(18px) saturate(1.15); -webkit-backdrop-filter: blur(18px) saturate(1.15); }
+button { font: inherit; color: inherit; cursor: pointer; }
+button:focus-visible, input:focus-visible { outline: 2px solid var(--cool); outline-offset: 2px; }
+kbd { font: 10.5px/1 ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--muted); border: 1px solid var(--line); border-radius: 4px; padding: 1px 4px; }
+
+/* names on the map */
+.tag { position: absolute; left: 0; top: 0; white-space: nowrap; padding: 2px 8px; border-radius: 7px; background: rgba(26, 29, 33, .78); font-size: 12px; pointer-events: none; will-change: transform; }
+.tag.water { color: #a9d8f5; } .tag.trail { color: #ffe27a; border: 0; pointer-events: auto; line-height: 1.45; } .tag.trail:hover { background: #ffe27a; color: var(--on); } .tag.peak::before { content: "▲"; font-size: 9px; margin-right: 5px; color: var(--muted); }
+
+.no-labels .tag { display: none; }
+
+/* left: where the person is */
+#left { position: fixed; left: 12px; top: 12px; z-index: 7; display: flex; flex-direction: column; gap: 8px; width: 212px; }
+#search { position: relative; z-index: 2; height: 34px; padding: 0 10px; display: flex; align-items: center; gap: 8px; }
+#search:focus-within { border-color: rgba(255, 255, 255, .3); } #search > svg { flex: none; opacity: .6; }
+#find { flex: 1; min-width: 0; padding: 0; border: 0; background: none; color: var(--text); font: inherit; font-size: 13px; outline: none !important; } #find::placeholder { color: var(--muted); opacity: 1; }
+#hits { position: absolute; left: -1px; top: 40px; width: 264px; max-height: min(420px, calc(100vh - 80px)); overflow-y: auto; padding: 4px; background: #23272c; }
+#hits[hidden] { display: none; }
+.hit { padding: 6px 10px; border-radius: 8px; cursor: pointer; font-size: 13px; line-height: 1.35; } .hit small { display: block; color: var(--muted); font-size: 12px; } .hit.sel, .hit:hover { background: var(--sel); }
+#info { padding: 12px 14px; display: flex; align-items: center; gap: 10px; }
+#info:empty { display: none; }
+#info b { font-size: 34px; line-height: 1; font-weight: 600; letter-spacing: -.03em; }
+#info span { font-size: 12px; line-height: 1.25; color: var(--muted); white-space: nowrap; }
+
+/* right: the buttons, and the walk card exactly their width */
+#right { position: fixed; right: 12px; top: 12px; z-index: 6; display: flex; flex-direction: column; align-items: flex-end; gap: 8px; }
+#tools { display: flex; gap: 6px; }
+.btn { height: 34px; min-width: 34px; padding: 0 10px; display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
+.btn:hover { border-color: rgba(255, 255, 255, .3); }
+.btn.glass[aria-pressed=true] { background: var(--text); color: var(--on); border-color: var(--text); }
+[aria-pressed=true] > kbd { color: var(--on); border-color: rgba(0, 0, 0, .35); }
+#card { width: var(--rcol); padding: 9px 11px 11px; display: flex; flex-direction: column; gap: 8px; }
+#fold { display: flex; align-items: center; gap: 8px; width: 100%; padding: 0; border: 0; background: none; text-align: left; }
+#fold .t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; font-weight: 600; } #far { margin-top: -8px; font-size: 12px; color: var(--muted); } #fold svg { flex: none; color: var(--muted); transition: transform .15s; }
+.folded #fold svg { transform: rotate(-90deg); } .folded .row { display: none; } #card.folded { padding: 7px 11px; }
+.hide-cards #card, .hide-cards #info { display: none; }
+.row { display: flex; align-items: center; gap: 8px; }
+.seg { display: flex; flex: 1; gap: 2px; padding: 2px; border: 1px solid var(--line); border-radius: 9px; }
+.seg button { flex: 1 1 auto; border: 0; background: none; color: var(--muted); padding: 2px 6px; border-radius: 7px; font-size: 12.5px; }
+.seg button:hover { color: var(--text); } .seg button[aria-pressed=true] { background: var(--text); color: var(--on); }
+#walk { height: 29px; padding: 0 9px; display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--line); border-radius: 9px; background: none; font-size: 12.5px; }
+#walk:hover { border-color: rgba(255, 255, 255, .3); } #walk[aria-pressed=true] { background: var(--text); color: var(--on); border-color: var(--text); }
+#pos { flex: 1; min-width: 0; height: 18px; margin: 0; background: none; -webkit-appearance: none; appearance: none; }
+#pos::-webkit-slider-runnable-track { height: 4px; background: var(--faint); border-radius: 2px; } #pos::-moz-range-track { height: 4px; background: var(--faint); border-radius: 2px; }
+#pos::-webkit-slider-thumb { -webkit-appearance: none; width: 14px; height: 14px; margin-top: -5px; border-radius: 50%; background: var(--text); border: 2px solid var(--on); box-shadow: 0 0 0 1px rgba(255, 255, 255, .3); cursor: grab; }
+#pos::-moz-range-thumb { width: 14px; height: 14px; border-radius: 50%; background: var(--text); border: 2px solid var(--on); cursor: grab; }
+
+/* the compass on the overhead map */
+#rose { position: absolute; left: 12px; bottom: 14px; z-index: 5; width: 92px; height: 92px; padding: 3px; border-radius: 50%; } #rose:hover { border-color: rgba(255, 255, 255, .3); }
+#rose svg { display: block; width: 100%; height: 100%; } #rose text { font: 500 12px "Instrument Sans", sans-serif; text-anchor: middle; dominant-baseline: central; fill: var(--muted); } #rose text.N { font-size: 15px; font-weight: 600; fill: var(--text); }
+#gaze { fill: #3aa0ff; opacity: .75; }
+
+/* where trails meet: one button for each way on */
+#fork { width: var(--rcol); padding: 9px 7px 7px; } #fork[hidden] { display: none; } .hide-cards #fork { display: none; }
+.fh { display: flex; justify-content: space-between; align-items: baseline; padding: 0 4px 6px; font-size: 13px; } .fh b { font-weight: 600; } .fh span { font-size: 12px; color: var(--muted); }
+#ways { display: flex; flex-direction: column; gap: 2px; max-height: 40vh; overflow-y: auto; }
+#ways button { display: flex; align-items: center; gap: 10px; width: 100%; padding: 6px 8px; border: 0; border-radius: 8px; background: var(--sel); text-align: left; font-size: 13px; line-height: 1.3; }
+#ways button:hover { background: rgba(255, 255, 255, .18); } #ways button[aria-pressed=true] { background: var(--text); color: var(--on); }
+#ways i { flex: none; width: 18px; font: 600 17px/1 "Instrument Sans", sans-serif; text-align: center; } #ways span { flex: 1; min-width: 0; } #ways small { display: block; font-size: 12px; color: var(--muted); } #ways button[aria-pressed=true] small { color: inherit; }
+
+#status { position: fixed; left: 50%; bottom: 40px; transform: translateX(-50%); z-index: 6; padding: 6px 11px; font-size: 13px; color: var(--muted); max-width: calc(100vw - 24px); }
+#status:empty { display: none; }
+#credit { position: fixed; right: 8px; bottom: 6px; z-index: 5; padding: 3px 11px; background: rgba(14, 15, 17, .55); border: 1px solid rgba(255, 255, 255, .06); border-radius: 12px; color: var(--muted); font-size: 11px; line-height: 16px; white-space: nowrap; }
+@media (max-width: 560px) { #right { top: auto; bottom: 38px; } #credit { font-size: 10px; } }
