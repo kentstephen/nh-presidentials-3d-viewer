@@ -30,6 +30,8 @@ Then go to http://127.0.0.1:8137/. It needs an internet connection, and was test
 | V, R | Wind ribbons, radar |
 | P, L, T, H, F | Both views, labels, lidar points, hide cards, full screen |
 
+The picture goes still after five minutes without input, to spare the computer. Any movement or key starts it again, and the weather keeps updating meanwhile.
+
 Walking follows the trail you are facing. Turn well away from it and you walk onto open ground. The pace follows Tobler's hiking function, so climbs are slower.
 
 ## How it works

@@ -531,10 +531,17 @@ function slide(right, ahead, dt) {
 }
 function center() { const v = me.position.clone().sub(orbit.target); orbit.target.add(v); overCam.position.add(v); }
 let last = 0, slid = 0, quiet = 0, me;
+// Drawing is most of what the page costs, so it stops when nobody has touched it for a while. Any input starts it again.
+const REST = 5 * 6e4;
+let used = 0, still = false, queued;
+const draw = () => { cancelAnimationFrame(queued); queued = requestAnimationFrame(frame); }; // never two loops at once
+function wake() { used = performance.now(); if (still) { still = false; draw(); } }
 function frame(now) {
-  requestAnimationFrame(frame);
-  const dt = Math.min((now - last) / 1000, .1);
-  last = now; time.value = now / 1000;
+  if (state.walking || state.keys.size) used = now;
+  if (now - used > REST) still = true;
+  if (!still) draw();
+  const dt = still ? 0 : Math.min((now - last) / 1000, .1);
+  last = now; time.value += dt; // the sky picks up where it stopped
   const k = state.keys, on = (a, b) => k.has(a) || k.has(b) ? 1 : 0;
   // The arrows work on the map last clicked: they slide the overhead one, and walk in the other. W A S D always walks.
   const mine = picked === "ground" ? (a, b) => on(a, b) : (a) => on(a, a), go = mine("w", "arrowup") - mine("s", "arrowdown"), turnBy = (mine("a", "arrowleft") - mine("d", "arrowright")) * dt * 1.6;
@@ -725,6 +732,9 @@ function controls() {
   addEventListener("blur", () => state.keys.clear());
   for (const id of ["over", "ground"]) $(id).addEventListener("pointerdown", () => pickPane(id), true);
   for (const id of ["over", "ground"]) $(id).addEventListener("focus", () => pickPane(id));
+  for (const e of ["pointermove", "pointerdown", "wheel", "keydown", "input", "focus", "resize"]) addEventListener(e, wake, { capture: true, passive: true });
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) wake(); });
+  renderer.domElement.addEventListener("webglcontextrestored", wake);
   pickPane(state.view === "over" ? "over" : "ground");
   $("back").onpointerdown = (e) => e.stopPropagation(); $("back").onclick = () => { center(); $("back").blur(); };
   const g = $("ground");
@@ -881,7 +891,7 @@ function weatherControls() {
   $("skyfold").onclick = () => $("skyfold").setAttribute("aria-expanded", !$("sky").classList.toggle("folded"));
   $("when").oninput = () => { const h = +$("when").value; when = h > -.1 ? null : Date.now() + h * 36e5; $("ago").textContent = when ? clockOnly(when) : "Now"; applyWeather(); };
   $("when").addEventListener("pointerup", () => $("when").blur());
-  setInterval(() => { if (!live) return; if (Date.now() - lastRead > 10 * 6e4) readWeather(); else applyWeather(); }, 20000);
+  setInterval(() => { if (still) draw(); /* one frame, to show what has come in */ if (!live) return; if (Date.now() - lastRead > 10 * 6e4) readWeather(); else applyWeather(); }, 20000);
 }
 
 async function start() {
@@ -902,7 +912,7 @@ async function start() {
   state.yaw = Math.atan2(-(c[0] - p[0]), c[1] - p[1]); jump(...p);
   me.position.set(state.x, ground(state.x, state.n), -state.n);
   orbit.target.copy(me.position); overCam.position.copy(me.position).add(new THREE.Vector3(0, 430, 330));
-  controls(); weatherControls(); setLive(true); layout(); requestAnimationFrame(frame); mark("drawn");
+  controls(); weatherControls(); setLive(true); layout(); wake(); draw(); mark("drawn");
   range.then((all) => {
     if (all !== map) merge(all);
     mark("range"); document.body.dataset.trails = net.names.length;
