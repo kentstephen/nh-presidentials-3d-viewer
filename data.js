@@ -72,6 +72,7 @@ export async function osmNear() {
 }
 // ...then the range, then more as the person goes. These servers are slow, so the browser keeps each reply for a week.
 export const RANGE = [44.20, -71.40, 44.345, -71.23]; // south, west, north, east
+export const AROUND = [44.10, -71.55, 44.40, -71.10]; // read after the start, so the opening stays quick
 export const tileAt = (x, n) => { const lat = toLat(n), lon = toLon(x), s = Math.floor(lat * 10) / 10, w = Math.floor(lon / .15) * .15; return [s, w, s + .1, w + .15].map((v) => +v.toFixed(3)); };
 export const toLon = (x) => (x / K + CX) / R / RAD, toLat = (n) => (2 * Math.atan(Math.exp((n / K + CY) / R)) - Math.PI / 2) / RAD;
 export async function osmBox(area = RANGE) {
@@ -89,7 +90,7 @@ export async function osmBox(area = RANGE) {
 
 // Lidar in a square, unpacked in a worker. A newer call for the same set replaces an older one, whose promise never settles.
 const jobs = {};
-export function lidar(set, { half, cx, cn, grid, mask, deepest }, onTile) {
+export function lidar(set, { half, cx, cn, grid, mask, deepest, base }, onTile) {
   const j = jobs[set] ||= { id: 0 };
   j.worker ||= Object.assign(new Worker("lidar.worker.js", { type: "module" }), {
     onmessage: ({ data: m }) => { if (m.id !== j.id) return; if (m.error) j.no(new Error(m.error)); else if (m.end) j.ok(m); else j.onTile?.(m.done, m.total); },
@@ -97,7 +98,8 @@ export function lidar(set, { half, cx, cn, grid, mask, deepest }, onTile) {
   });
   return new Promise((ok, no) => {
     Object.assign(j, { ok, no, onTile });
-    j.worker.postMessage({ id: ++j.id, fine: set === "near", deepest, half, cx, cn, mask, box: box(half, cx, cn), CX, CY, K, grid: { z: grid.z, n: grid.n, step: grid.step, half: grid.half } });
+    j.worker.postMessage({ id: ++j.id, fine: set === "near", deepest, half, cx, cn, mask, box: box(half, cx, cn), CX, CY, K, grid: { z: grid.z, n: grid.n, step: grid.step, half: grid.half },
+      base: base && { z: base.z, n: base.n, step: base.step, half: base.half, cx: base.cx, cn: base.cn } });
   });
 }
 // Where there is lidar to stand on, from the top of each survey's tile index

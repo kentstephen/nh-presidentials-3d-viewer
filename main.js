@@ -1,14 +1,14 @@
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { Reflector } from "three/addons/objects/Reflector.js";
-import { heights, photo, osmNear, osmBox, RANGE, tileAt, lidar, coverage, toLocal, CENTER, toLat, toLon, snowSeen, FRAME } from "./data.js";
+import { heights, photo, osmNear, osmBox, RANGE, AROUND, tileAt, lidar, coverage, toLocal, CENTER, toLat, toLon, snowSeen, FRAME } from "./data.js";
 import { LEVELS, NEAR, N, NOISE, ground, relay, setLevel, levelAt, uniforms as land, weathered } from "./ground.js";
 import { air, airy, AIR, weatherfall } from "./air.js";
 import { radar, windGrid, RADAR } from "./grib.js";
 import { shade, SHADE, cast } from "./shade.js";
 import { Flow } from "./flow.js";
 import { readings, conditions, sunAt, SUMMIT } from "./weather.js";
-import { foliage, prepare, keep } from "./points.js";
+import { foliage, prepare, keep, RING } from "./points.js";
 import { network, dense, smooth, angle, Line } from "./trails.js";
 
 const $ = (id) => document.getElementById(id);
@@ -256,7 +256,7 @@ async function loadDetail(cx, cn) {
     const [grid, img] = await Promise.all([heights(NEAR, N, cx, cn), photo(NEAR, LEVELS[3].px, cx, cn)]);
     if (id !== turn) return;
     fitTrails(img, cx, cn);
-    const d = { grid, group: new THREE.Group(), clouds: new THREE.Group(), lift: new Float32Array(N * N) };
+    const d = { grid, img, group: new THREE.Group(), clouds: new THREE.Group(), lift: new Float32Array(N * N) };
     d.lakes = features.filter((f) => f.tags.natural === "water" && f.geom.length > 3 && f.geom.every(([x, n]) => grid.has(x, n))).map((f) => {
       const shore = dense(f.geom, 1).map(([x, n]) => grid.at(x, n)).sort((a, b) => a - b);
       return { ring: f.geom, y: shore[Math.floor(shore.length * .15)] + .05 };
@@ -289,7 +289,7 @@ async function loadDetail(cx, cn) {
     for (let o = 0; o < N * N; o++) if (res.low[o] && !mask[o]) d.lift[o] += res.low[o] * .8;
     for (let i = 0; i < res.huts.length; i += 3) { const [x, n, z] = res.huts.subarray(i, i + 3); d.huts.find((h) => x > h.box[0] && x < h.box[1] && n > h.box[2] && n < h.box[3])?.points.push([x, n, z]); }
     d.huts.forEach((h) => hut(h.ring, h.points, (x, n) => grid.at(x, n), d.group));
-    d.clouds.add(foliage(res, true, (x, n) => grid.at(x, n), GROUND));
+    d.clouds.add(foliage(res, "FINE", (x, n) => grid.at(x, n), GROUND));
     if (detail === d) relay(3); else show();
     arrived();
     say(res.failed ? `${res.failed} of ${res.total} lidar tiles did not load here.` : "");
@@ -331,11 +331,26 @@ async function follow(k) {
     if (key !== wanted[k]) return;
     const res = await lidar("wide", { half: half - 1, cx, cn, grid: g, deepest: 9 });
     if (key !== wanted[k]) return;
-    drop(woods); scene.add(woods = foliage(res, false)); woods.visible = pointsOn();
+    drop(woods); scene.add(woods = foliage(res, "WIDE")); woods.visible = pointsOn();
     document.body.dataset.woods = res.chunks.reduce((s, c) => s + c.pos.length / 3, 0);
   } catch (e) { console.error(e); if (key === wanted[k]) { wanted[k] = null; wait[k] = performance.now() + 8000; } }
 }
+// A thin ring of tufts beyond the 3 km square, two steps up the lidar index: an eighth of the tiles the same detail would take
+const OUT = 4500;
+let outer, ringed = null, rest = 0;
+async function followRing() {
+  const base = levelAt(1).grid, cx = Math.round(state.x / 2000) * 2000, cn = Math.round(state.n / 2000) * 2000, key = ringed = { cx, cn, base };
+  try {
+    const grid = await heights(OUT, 751, cx, cn);
+    if (key !== ringed) return;
+    const res = await lidar("ring", { half: OUT - 1, cx, cn, grid, base, deepest: 7 });
+    if (key !== ringed) return;
+    drop(outer); scene.add(outer = foliage(res, "OUTER")); outer.visible = pointsOn(); RING.value.set(cx, -cn, OUT, 900);
+    document.body.dataset.ring = res.chunks.reduce((s, c) => s + c.pos.length / 3, 0); document.body.dataset.ringTiles = res.total;
+  } catch (e) { console.error(e); if (key === ringed) { ringed = null; rest = performance.now() + 15000; } }
+}
 function followAll(now) {
+  if (document.body.dataset.woods && now > rest && (!ringed || ringed.base !== levelAt(1).grid || Math.max(Math.abs(state.x - ringed.cx), Math.abs(state.n - ringed.cn)) > 1900)) followRing();
   for (let k = 0; k < 3; k++) if (now > wait[k] && (!wanted[k] || Math.max(Math.abs(state.x - wanted[k][0]), Math.abs(state.n - wanted[k][1])) > REACH[k])) follow(k);
 }
 function paintCover() {
@@ -360,9 +375,11 @@ async function moreTrails(now) {
   fetching = false;
 }
 function merge(list) {
+  const fresh = list.filter((f) => !known.has(f.id)), at = detail?.grid; // does any of it lie on the fine ground?
   for (const f of list) known.set(f.id, f);
   const old = [state.yaw, state.eye]; useMap([...known.values()]); [state.yaw, state.eye] = old;
-  asked = null; // redo the fine ground with every trail and lake on it
+  if (!at || fresh.some((f) => inBox(f.geom, at.cx, at.cn, NEAR))) asked = null; // redo the fine ground with every trail and lake on it
+  else fitTrails(detail.img, at.cx, at.cn);
 }
 
 const overStrips = new THREE.Group();
@@ -712,11 +729,12 @@ function controls() {
   $("hide").onclick = () => $("hide").setAttribute("aria-pressed", document.body.classList.toggle("hide-cards"));
   $("fold").onclick = () => $("fold").setAttribute("aria-expanded", !$("card").classList.toggle("folded"));
   new ResizeObserver(() => document.documentElement.style.setProperty("--rcol", $("tools").offsetWidth + "px")).observe($("tools"));
-  const press = { f: full, p: () => view(state.view === "both" ? single : "both"), l: $("labels").onclick, t: () => $("pts").click(), h: $("hide").onclick, c: () => setLive(!live), b: center, v: () => flip("wind"), r: () => flip("radar"), " ": toggleWalk, "/": () => $("find").focus() };
+  const press = { f: full, p: () => view(state.view === "both" ? single : "both"), l: $("labels").onclick, t: () => $("pts").click(), h: $("hide").onclick, b: center, " ": toggleWalk, "/": () => $("find").focus() };
+  if (WEATHER) Object.assign(press, { c: () => setLive(!live), v: () => flip("wind"), r: () => flip("radar") });
   search();
   document.querySelectorAll("[data-view]").forEach((b) => { b.onclick = () => view(b.dataset.view); });
   $("walk").onclick = toggleWalk;
-  $("pts").onclick = () => { const v = $("pts").getAttribute("aria-pressed") !== "true"; $("pts").setAttribute("aria-pressed", v); if (detail) detail.clouds.visible = v; if (woods) woods.visible = v; };
+  $("pts").onclick = () => { const v = $("pts").getAttribute("aria-pressed") !== "true"; $("pts").setAttribute("aria-pressed", v); if (detail) detail.clouds.visible = v; for (const w of [woods, outer]) if (w) w.visible = v; };
   $("pos").oninput = () => { quiet = performance.now(); const l = here, s = $("pos").value / 1000 * l.len; jump(...l.at(s)); const q = net.near(state.x, state.n, 3); state.yaw = state.eye = l.yaw(s, 1); if (q) setTrail(l); };
   $("full").onclick = full;
   addEventListener("keydown", (e) => {
@@ -751,6 +769,9 @@ function controls() {
 
 // Live conditions, or the clear summer day the photo shows
 const lamp = { dome: 1.7, shine: new THREE.Color(1, 1, 1), map: new THREE.Color(1, 1, 1) }, NOON = SUN.clone();
+// Off for now: always the clear summer day, and no weather is read. To bring it back, set this to true and
+// uncomment the weather card and the wind and radar buttons in index.html.
+const WEATHER = false;
 let murk = 5e-5, live = false, seen = null, when = null, reads = null, lastRead = 0, flakes; // when: null is now
 const mixed = (a, b, t) => new THREE.Color(a).lerp(new THREE.Color(b), Math.min(Math.max(t, 0), 1)), ramp = (a, b, v) => { const t = Math.min(Math.max((v - a) / (b - a), 0), 1); return t * t * (3 - 2 * t); };
 function applyWeather() {
@@ -854,6 +875,7 @@ const clock = (t) => new Date(t).toLocaleString("en-US", { timeZone: "America/Ne
 const clockOnly = (t) => new Date(t).toLocaleTimeString("en-US", { timeZone: "America/New_York", hour: "numeric", minute: "2-digit" });
 const zone = (t) => new Date(t).toLocaleString("en-US", { timeZone: "America/New_York", timeZoneName: "short" }).split(" ").at(-1);
 function showWeather() {
+  if (!WEATHER) return;
   $("season").setAttribute("aria-pressed", !live);
   $("sky").classList.toggle("clear", !live); if (!live) $("mark").style.display = "none"; paintOn();
   const c = seen;
@@ -891,7 +913,7 @@ function weatherControls() {
   $("skyfold").onclick = () => $("skyfold").setAttribute("aria-expanded", !$("sky").classList.toggle("folded"));
   $("when").oninput = () => { const h = +$("when").value; when = h > -.1 ? null : Date.now() + h * 36e5; $("ago").textContent = when ? clockOnly(when) : "Now"; applyWeather(); };
   $("when").addEventListener("pointerup", () => $("when").blur());
-  setInterval(() => { if (still) draw(); /* one frame, to show what has come in */ if (!live) return; if (Date.now() - lastRead > 10 * 6e4) readWeather(); else applyWeather(); }, 20000);
+  setInterval(() => { if (!live) return; if (Date.now() - lastRead > 10 * 6e4) readWeather(); else applyWeather(); }, 20000);
 }
 
 async function start() {
@@ -912,10 +934,14 @@ async function start() {
   state.yaw = Math.atan2(-(c[0] - p[0]), c[1] - p[1]); jump(...p);
   me.position.set(state.x, ground(state.x, state.n), -state.n);
   orbit.target.copy(me.position); overCam.position.copy(me.position).add(new THREE.Vector3(0, 430, 330));
-  controls(); weatherControls(); setLive(true); layout(); wake(); draw(); mark("drawn");
+  controls(); if (WEATHER) weatherControls(); setLive(WEATHER); layout();
+  setInterval(() => { if (still) draw(); }, 20000); // one frame, to show what has come in
+  wake(); draw(); mark("drawn");
   range.then((all) => {
     if (all !== map) merge(all);
     mark("range"); document.body.dataset.trails = net.names.length;
+    fetching = true; // one at a time: these servers are shared
+    osmBox(AROUND).then((more) => { boxes.push(AROUND); merge(more); mark("around"); document.body.dataset.trails = net.names.length; }).catch(console.error).finally(() => { fetching = false; });
   }).catch((e) => { console.error(e); note("Only the trails near the lakes loaded. Reload to try for the rest."); });
 }
 start().catch((e) => { console.error(e); say(`Could not load the scene. ${e.message}. Reload to try again.`); });
