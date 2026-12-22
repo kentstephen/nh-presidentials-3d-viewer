@@ -1,4 +1,4 @@
-# Two views of one walk
+# NH Presidentials 3D Viewer
 
 A map of the Presidential Range in New Hampshire that plays with who is looking. On the left, the terrain from above. On the right, what a person standing on that spot would see, at 1.7 m eye height. Both are the same 3D scene, so moving in one moves the other.
 
