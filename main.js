@@ -1,9 +1,12 @@
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { Reflector } from "three/addons/objects/Reflector.js";
-import { heights, photo, osmNear, osmBox, RANGE, tileAt, lidar, coverage, toLocal, CENTER } from "./data.js";
+import { heights, photo, osmNear, osmBox, RANGE, tileAt, lidar, coverage, toLocal, CENTER, toLat, toLon, snowSeen, FRAME } from "./data.js";
 import { LEVELS, NEAR, N, NOISE, ground, relay, setLevel, levelAt, uniforms as land, weathered } from "./ground.js";
 import { air, airy, AIR, weatherfall } from "./air.js";
+import { radar, windGrid, RADAR } from "./grib.js";
+import { shade, SHADE, cast } from "./shade.js";
+import { Flow } from "./flow.js";
 import { readings, conditions, sunAt, SUMMIT } from "./weather.js";
 import { foliage, prepare, keep } from "./points.js";
 import { network, dense, smooth, angle, Line } from "./trails.js";
@@ -186,8 +189,21 @@ function hut(ring, points, ground, group) {
   }
 }
 
-// Snow over the photo, which was taken in September. Deep in the woods and in the lee, scoured thin where the ground faces the wind.
-weathered((s) => { s.fragmentShader = s.fragmentShader.replace("varying vec3 wp,wn;", "varying vec3 wp,wn;uniform vec4 snow;uniform vec2 downwind;uniform float clock;"); airy(s); }, `
+// The radar, on the overhead map only: darker blue is heavier, dots are snow, thin stripes are where the radar sees poorly
+const RAINMAP = `
+if(above>0.&&raining>0.){
+  float lat=(2.*atan(exp((-wp.z/${FRAME.K.toFixed(8)}+${FRAME.CY.toFixed(2)})/${FRAME.R.toFixed(1)}))-1.5707963)*57.2957795,lon=(wp.x/${FRAME.K.toFixed(8)}+${FRAME.CX.toFixed(2)})/${FRAME.R.toFixed(1)}*57.2957795;
+  vec4 r=texture2D(rain,vec2((lon-(${RADAR.west.toFixed(3)}))/${(RADAR.east - RADAR.west).toFixed(3)},(${RADAR.north.toFixed(3)}-lat)/${(RADAR.north - RADAR.south).toFixed(3)}));
+  float t=r.r,on=smoothstep(.03,.09,t),px=length(fwidth(wp.xz))*.7;
+  vec2 g=wp.xz/(px*9.);float dots=1.-smoothstep(.24,.34,length(fract(g)-.5)),stripe=smoothstep(.8,.9,fract((g.x+g.y)*.35));
+  vec3 blue=mix(vec3(.30,.62,.90),vec3(.01,.05,.28),smoothstep(.1,.9,t));
+  gl_FragColor.rgb=mix(gl_FragColor.rgb,blue,on*mix(.72,.22+.7*dots,step(.5,r.g/max(on,.01))));
+  gl_FragColor.rgb=mix(gl_FragColor.rgb,vec3(.25,.29,.34),stripe*.28*(1.-smoothstep(.2,.35,r.b)));
+}`;
+// Snow over the photo, which was taken in September. Above the trees and in clearings it lies where the satellite last saw it;
+// where that is not known it is deep in the lee and scoured thin where the ground faces the wind.
+weathered((s) => { s.fragmentShader = s.fragmentShader.replace("varying vec3 wp,wn;", "varying vec3 wp,wn;uniform vec4 snow;uniform vec2 downwind;uniform float clock;uniform sampler2D seenSnow,rain;uniform vec4 seenBox;uniform float raining;"); s.fragmentShader = s.fragmentShader.replace("#include <opaque_fragment>", "#include <opaque_fragment>\n" + RAINMAP); airy(s);
+  s.fragmentShader = s.fragmentShader.replace("void main() {", SHADE + "\nvoid main() {").replace("#include <lights_fragment_end>", "#include <lights_fragment_end>\nif(beam>0.)reflectedLight.directDiffuse*=sunlit(wp);"); }, `
 if(snow.z>0.){
   vec3 c=diffuseColor.rgb;float hi=max(c.r,max(c.g,c.b)),lo=min(c.r,min(c.g,c.b)),up=smoothstep(1250.,1550.,wp.y),wood=(1.-up)*smoothstep(.25,.5,(hi-lo)/max(hi,.01));
   c=mix(c,dot(c,vec3(.3,.6,.1))*vec3(1.06,.98,.84),.62*snow.z);
@@ -195,12 +211,17 @@ if(snow.z>0.){
   deep*=1.+up*clamp(dot(wn.xz,downwind)*2.6,-.8,1.6);
   float rough=mix(.05,.36,up)*(.62*fbm(wp.xz/44.)+.38*fbm(wp.xz/8.)+.2*near*vn(wp.xz*1.6)+.12*near*vn(wp.xz*5.));
   float k=smoothstep(rough-.03,rough+.05,deep)*smoothstep(.48,.7,wn.y)*step(.004,deep);
-  k*=1.-.5*wood*smoothstep(60.,240.,dist); // from away the bare crowns hide the floor
+  vec2 look=texture2D(seenSnow,at(wp.xz,seenBox)).rg*vec2(1.,inside(wp.xz,seenBox));
+  float grainy=.12+.76*clamp(.5+1.5*(.6*fbm(wp.xz/13.)+.4*fbm(wp.xz/3.1)-.48),0.,1.),real=smoothstep(grainy-.1,grainy+.1,look.r*1.12)*smoothstep(.42,.62,wn.y);
+  k=mix(k,mix(real,max(real,k*.35),near),look.g*(1.-wood));
+  k*=1.-wood*mix(.5,.68-.5*look.r,look.g)*smoothstep(60.,240.,dist); // from away the crowns hide the floor
   c=mix(c,vec3(.80,.85,.92)*(.92+.14*fbm(wp.xz*.7)),k);
   if(snow.w>0.){vec2 a=vec2(dot(wp.xz,downwind),dot(wp.xz,vec2(-downwind.y,downwind.x)));
     c=mix(c,vec3(.92,.95,1.),snow.w*up*.7*smoothstep(.45,.75,fbm(vec2(a.x*.16-clock*3.2,a.y*1.1)))*(1.-smoothstep(25.,140.,dist)));}
   diffuseColor.rgb=c;
 }`);
+const empty = new THREE.DataTexture(new Uint8Array(4), 1, 1); empty.needsUpdate = true;
+Object.assign(land, shade, { seenSnow: { value: empty }, seenBox: { value: new THREE.Vector4() }, rain: { value: empty }, raining: { value: 0 } });
 land.snow = air.snow; land.downwind = air.downwind; land.clock = air.clock;
 
 const middle = (g) => [g.reduce((a, p) => a + p[0], 0) / g.length, g.reduce((a, p) => a + p[1], 0) / g.length];
@@ -374,7 +395,7 @@ function layout() {
   if (v === "both") tallScreen ? (set("over", 0, 0, w, h / 2), set("ground", 0, h / 2, w, h / 2)) : (set("over", 0, 0, w / 2, h), set("ground", w / 2, 0, w / 2, h));
   else { set("over", 0, 0, v === "over" ? w : 0, h); set("ground", 0, 0, v === "ground" ? w : 0, h); }
   document.querySelectorAll("[data-view]").forEach((b) => b.setAttribute("aria-pressed", b.dataset.view === v));
-  $("pair").setAttribute("aria-pressed", v === "both"); document.body.classList.toggle("paired", v === "both" && !tallScreen);
+  document.body.classList.toggle("paired", v === "both" && !tallScreen);
 }
 
 const RAD = Math.PI / 180;
@@ -680,12 +701,11 @@ function controls() {
   };
   const paces = document.querySelectorAll("[data-pace]"), pace = (n) => { state.pace = n; paces.forEach((b) => b.setAttribute("aria-pressed", +b.dataset.pace === n)); };
   paces.forEach((b) => { b.onclick = () => pace(+b.dataset.pace); }); pace(state.pace);
-  $("pair").onclick = () => view(state.view === "both" ? single : "both");
   $("labels").onclick = () => $("labels").setAttribute("aria-pressed", !document.body.classList.toggle("no-labels"));
   $("hide").onclick = () => $("hide").setAttribute("aria-pressed", document.body.classList.toggle("hide-cards"));
   $("fold").onclick = () => $("fold").setAttribute("aria-expanded", !$("card").classList.toggle("folded"));
   new ResizeObserver(() => document.documentElement.style.setProperty("--rcol", $("tools").offsetWidth + "px")).observe($("tools"));
-  const press = { f: full, p: $("pair").onclick, l: $("labels").onclick, t: () => $("pts").click(), h: $("hide").onclick, c: () => setLive(!live), b: center, " ": toggleWalk, "/": () => $("find").focus() };
+  const press = { f: full, p: () => view(state.view === "both" ? single : "both"), l: $("labels").onclick, t: () => $("pts").click(), h: $("hide").onclick, c: () => setLive(!live), b: center, v: () => flip("wind"), r: () => flip("radar"), " ": toggleWalk, "/": () => $("find").focus() };
   search();
   document.querySelectorAll("[data-view]").forEach((b) => { b.onclick = () => view(b.dataset.view); });
   $("walk").onclick = toggleWalk;
@@ -738,6 +758,8 @@ function applyWeather() {
   air.snow.value.set(c?.snowLow ?? 0, c?.snowTop ?? 0, c && Math.max(c.snowLow, c.snowTop) > .02 ? 1 : 0, c?.summit.blow ?? 0);
   air.ice.value = c?.ice ? 1 : 0;
   lamp.up = up; lamp.day = day;
+  if (c && up > .4) cast(levelAt(1)?.grid, levelAt(2)?.grid, SUN, [LEVELS[1].band, LEVELS[2].band]);
+  clearTimeout(settle); settle = setTimeout(() => readMaps(t), 350); // the slider passes many hours on the way
   showWeather(t);
 }
 function weatherFrame(dt, x, n, y) { // what depends on where the person stands
@@ -745,10 +767,11 @@ function weatherFrame(dt, x, n, y) { // what depends on where the person stands
   const c = seen, d = c?.deck, day = lamp.day ?? 1, up = lamp.up ?? 40, under = d ? d.part * (1 - ramp(d.top - 60, d.top + 20, y)) : 0;
   const direct = ramp(-1, 7, up) * (1 - .9 * under) * (1 - .55 * (c?.high ?? 0) ** 2);
   sun.intensity = 2.4 * direct; sun.color.copy(mixed(0xffa860, 0xfff3dd, ramp(0, 14, up)));
-  sky.material.uniforms.disk.value = direct;
+  sky.material.uniforms.disk.value = direct; shade.beam.value = c && up > .4 ? direct : 0;
   lamp.dome = .3 + 1.4 * day; const v = .13 + .87 * (day * .55 + direct * .45);
   lamp.shine.setRGB(v, v, v).lerp(new THREE.Color(v * .8, v * .92, v * 1.2), 1 - day); lamp.map.setScalar(Math.max(v, .62));
   air.cloud.value.copy(mixed(0x1b2434, 0xe9eef3, day)).multiplyScalar(.72 + .28 * direct);
+  blowRibbons(dt, x, n);
   murk = 5e-5;
   if (!c) { if (flakes) flakes.visible = false; return; }
   // Above treeline the summit's report speaks for the person; in the valleys the airport's does
@@ -756,29 +779,91 @@ function weatherFrame(dt, x, n, y) { // what depends on where the person stands
   if (!c.inside || !high) if (o.miles && o.miles < 10) murk = Math.max(murk, 1.73 / (o.miles * 1609));
   air.drift.value.addScaledVector(air.downwind.value, -Math.max(c.summit.mph, 5) * .447 * dt);
   if (!flakes) scene.add(flakes = weatherfall(GROUND));
-  const u = flakes.u, snows = o.snow, rains = o.rain, low = high ? o.blow : 0;
+  const spot = rainAt(x, n), shown = maps.rain && spot?.rate > .05 ? Math.min(.25 + spot.rate / 6, 1) : 0;
+  const u = flakes.u, snows = Math.max(o.snow, spot?.snow ? shown : 0), rains = Math.max(o.rain, spot?.snow ? 0 : shown), low = high ? o.blow : 0;
   flakes.visible = snows + rains + low > 0; u.amount.value = Math.max(snows, rains) * .9; u.low.value = low * .55; u.rain.value = rains > snows ? 1 : 0; u.floor.value = y;
   u.speed.value.set(air.downwind.value.x * wind, rains > snows ? -8 : -1.3, air.downwind.value.y * wind); u.moved.value.addScaledVector(u.speed.value, dt);
 }
+// Radar, wind and the satellite's snow, for the moment shown
+const maps = { rain: null, wind: null, snow: null }, on = { wind: true, radar: true }, asking = {};
+let settle, flows;
+async function once(name, key, get, put) {
+  if (asking[name] === key) return;
+  asking[name] = key;
+  try { const r = await get(); if (asking[name] === key) { put(r); showWeather(); } }
+  catch (e) { console.error(name, e); if (asking[name] === key) { put(null); showWeather(); setTimeout(() => { if (asking[name] === key) asking[name] = null; }, 60000); } }
+}
+function readMaps(t) {
+  if (!live) return;
+  once("radar", Math.floor(t / 12e4), () => radar(t), (r) => { maps.rain = r; paintRain(); document.body.dataset.radar = r ? "in" : "out"; });
+  once("wind", Math.floor(t / 9e5), () => windGrid(t), (r) => { maps.wind = r; document.body.dataset.wind = r ? "in" : "out"; });
+  const g = levelAt(1)?.grid;
+  if (g && document.body.dataset.ready && air.snow.value.z > 0) once("snow", `${g.cx},${g.cn}`, () => snowSeen(g, Date.now()), (r) => {
+    if (!r) return;
+    maps.snow = r; document.body.dataset.snowSeen = r.known.toFixed(2);
+    const x = new THREE.DataTexture(r.out, r.size, r.size); x.minFilter = x.magFilter = THREE.LinearFilter; x.needsUpdate = true;
+    if (land.seenSnow.value !== empty) land.seenSnow.value.dispose(); land.seenSnow.value = x; land.seenBox.value.set(g.cx, -g.cn, g.half, 1200);
+  });
+}
+function paintRain() {
+  land.raining.value = maps.rain && on.radar && live ? 1 : 0;
+  if (!maps.rain) return;
+  const { rate, kind, sees } = maps.rain, a = new Uint8Array(rate.length * 4);
+  for (let i = 0; i < rate.length; i++) { a[i * 4] = rate[i] > 0 ? 255 * Math.min(Math.max(Math.log10(rate[i] / .08) / 2.7, .09), 1) : 0; a[i * 4 + 1] = kind[i] === 3 ? 255 : 0; a[i * 4 + 2] = 255 * Math.max(sees[i], 0); a[i * 4 + 3] = 255; }
+  const x = new THREE.DataTexture(a, RADAR.w, RADAR.h); x.minFilter = x.magFilter = THREE.LinearFilter; x.needsUpdate = true;
+  if (land.rain.value !== empty) land.rain.value.dispose(); land.rain.value = x;
+}
+function rainAt(x, n) {
+  const r = maps.rain, i = Math.floor((toLon(x) - RADAR.west) / RADAR.step), j = Math.floor((RADAR.north - toLat(n)) / RADAR.step), o = j * RADAR.w + i;
+  return !r || i < 0 || j < 0 || i >= RADAR.w || j >= RADAR.h ? null : { rate: Math.max(r.rate[o], 0), snow: r.kind[o] === 3, sees: Math.max(r.sees[o], 0) };
+}
+// Wind over a spot, meters a second east and north. NOAA's grid flattens these mountains and has the summit nearly calm, so it
+// speaks for the valleys only; the summit's own instruments speak for the heights. Ridges speed the wind and hollows slow it.
+function windAt(x, n) {
+  const s = seen?.summit, z = ground(x, n), f = ramp(750, 1700, z), low = maps.wind ? maps.wind.at(toLat(n), toLon(x)) : null;
+  const a = s?.dir != null ? (s.dir + 180) * RAD : 0, v = s?.dir != null ? s.mph * .447 : 0, hi = [Math.sin(a) * v, Math.cos(a) * v], lo = low || hi.map((q) => q * .15);
+  const near = (d) => [ground(x + d, n), ground(x - d, n), ground(x, n + d), ground(x, n - d)], q = near(700), w = near(120), rise = Math.min(Math.max((z - (q[0] + q[1] + q[2] + q[3]) / 4) / 220, -.6), .45), k = 1 + ((1 + rise) / 1.45 - 1) * f;
+  let e = (lo[0] + (hi[0] - lo[0]) * f) * k, m = (lo[1] + (hi[1] - lo[1]) * f) * k;
+  const gx = (w[0] - w[1]) / 240, gn = (w[2] - w[3]) / 240, g = Math.hypot(gx, gn);
+  if (g > .05) { const c = (e * gx + m * gn) / g, turn = c > 0 ? Math.min(g * 1.1, .7) * (1 - Math.max(rise, 0) / .45) : 0; e -= gx / g * c * turn; m -= gn / g * c * turn; } // air bends around a steep face
+  return [e, m];
+}
+function blowRibbons(dt, x, n) {
+  const show = on.wind && live && seen?.summit.dir != null;
+  if (!flows) { if (!show) return; flows = [new Flow(1000, 12, .06, OVER, 4), new Flow(150, 10, .03, GROUND, 7)]; flows.forEach((f) => scene.add(f.mesh)); }
+  flows.forEach((f) => { f.mesh.visible = show; });
+  if (!show) return;
+  const v = state.view, night = (lamp.day ?? 1) < .35, away = overCam.position.distanceTo(orbit.target), white = air.snow.value.z > 0;
+  flows[0].u.color.value.set(night || !white ? 0xcfe6ff : 0x123f86); flows[1].u.color.value.set(night ? 0xa9cdf5 : 0x2a5c9c);
+  flows[0].u.wide.value = .0017; flows[1].u.wide.value = .0016; flows[0].u.strength.value = .85; flows[1].u.strength.value = .5;
+  if (v !== "ground") flows[0].step(dt, { x: orbit.target.x, n: -orbit.target.z, reach: away * .95, pace: Math.max(away * .0075, 1), low: away * .004 + 2, high: away * .012 + 6 }, windAt, ground);
+  if (v !== "over") flows[1].step(dt, { x, n, reach: 45, pace: 1, low: .3, high: 9 }, windAt, ground);
+}
 const ft = (m) => (Math.round(m * 3.28084 / 50) * 50).toLocaleString("en-US"), FROM = ["north", "northeast", "east", "southeast", "south", "southwest", "west", "northwest"];
 const clock = (t) => new Date(t).toLocaleString("en-US", { timeZone: "America/New_York", weekday: "short", hour: "numeric", minute: "2-digit" });
+const clockOnly = (t) => new Date(t).toLocaleTimeString("en-US", { timeZone: "America/New_York", hour: "numeric", minute: "2-digit" });
 const zone = (t) => new Date(t).toLocaleString("en-US", { timeZone: "America/New_York", timeZoneName: "short" }).split(" ").at(-1);
 function showWeather() {
   document.querySelectorAll("[data-sky]").forEach((b) => b.setAttribute("aria-pressed", (b.dataset.sky === "live") === live));
-  $("sky").classList.toggle("clear", !live);
+  $("sky").classList.toggle("clear", !live); if (!live) $("mark").style.display = "none"; paintOn();
   const c = seen;
   if (!live) { $("skyt").textContent = "Clear summer day"; return; }
   if (!c) { $("skyt").textContent = reads ? "No summit report then" : "Reading the summit report"; $("now").innerHTML = ""; $("facts").replaceChildren(); return; }
   const o = c.summit, d = c.deck, F = Math.round(o.temp * 9 / 5 + 32), me = ground(state.x, state.n);
-  $("skyt").textContent = `Summit, ${clock(o.time)} ${zone(o.time)}`;
-  $("now").innerHTML = `<b>${o.temp === undefined ? "?" : F + "°"}</b><span>${o.mph === undefined ? "wind not reported" : o.mph < 1 ? "calm" : `wind ${Math.round(o.mph)} mph${o.gust ? ", gusts " + Math.round(o.gust) : ""}`}<br>${o.dir != null && o.mph >= 1 ? "from the " + FROM[Math.round(o.dir / 45) % 8] : ""}</span>`;
+  $("skyt").textContent = `Summit ${o.temp === undefined ? "" : F + "°, "}${o.mph === undefined ? "wind not known" : o.mph < 1 ? "calm" : `wind ${Math.round(o.mph)} mph`}`;
+  $("now").textContent = `${!d ? "Clear of cloud" : me > d.top ? "Cloud below you" : me < d.base ? "Cloud above you" : "You are in cloud"}, ${clockOnly(o.time)}`;
   const facts = [], say = (k, v) => facts.push([k, v]);
-  if (d) say("Cloud", `${me > d.top ? "Below you" : me < d.base ? "Above you" : "You are in it"}. ${d.knownBase ? ft(d.base) : "Base not known"}${d.knownTop ? `${d.knownBase ? "" : ","} to ${ft(d.top)} ft` : `${d.knownBase ? " ft" : ""}, over the summit`}`);
-  else say("Cloud", c.high > .5 ? "High, clear of the summit" : c.high ? "A little, high up" : "None");
+  if (o.dir != null && o.mph >= 1) say("Wind", `From the ${FROM[Math.round(o.dir / 45) % 8]}${o.gust ? `, gusts ${Math.round(o.gust)}` : ""}`);
+  if (d) say("Cloud", d.knownBase && d.knownTop ? `${ft(d.base)} to ${ft(d.top)} ft` : d.knownTop ? `Up to ${ft(d.top)} ft` : d.knownBase ? `From ${ft(d.base)} ft, over the summit` : "Over the summit");
+  else if (c.high) say("Cloud", "High up");
   if (o.miles !== undefined) say("Sight", o.miles < .1 ? "Near zero" : `${o.miles} mi`);
   const falls = [o.snow && (o.snow < .5 ? "light snow" : o.snow > .9 ? "heavy snow" : "snow"), o.rain && (o.rain < .5 ? "light rain" : o.rain > .9 ? "heavy rain" : "rain"), o.blow && "blowing snow"].filter(Boolean).join(", ");
   if (falls) say("Falling", falls[0].toUpperCase() + falls.slice(1));
-  say("Snow", `${Math.round(c.snowTop / .0254)} in deep at the summit`);
+  say("Snow", `${Math.round(c.snowTop / .0254)} in at the summit${maps.snow?.dates.length ? `. Pattern seen ${new Date(maps.snow.dates[0].day).toLocaleDateString("en-US", { timeZone: "America/New_York", month: "short", day: "numeric" })}` : ""}`);
+  const r = maps.rain, spot = rainAt(state.x, state.n), wet = r?.rate.some((q) => q > 0);
+  if (r) say("Radar", `${spot?.rate > 0 ? `${(spot.rate / 25.4).toFixed(2)} in an hour here` : wet ? "Dry here" : "Dry all around"}, ${clockOnly(r.time)}`);
+  $("key").hidden = !(on.radar && wet);
+  $("mark").style.display = o.dir != null && o.mph >= 1 ? "" : "none"; $("mark").setAttribute("transform", `rotate(${o.dir ?? 0})`);
   $("facts").replaceChildren(...facts.flatMap(([k, v]) => { const a = document.createElement("dt"), b = document.createElement("dd"); a.textContent = k; b.textContent = v; return [a, b]; }));
 }
 async function readWeather() {
@@ -788,10 +873,13 @@ async function readWeather() {
   applyWeather();
 }
 function setLive(v) { live = v; if (v && !reads) readWeather(); applyWeather(); }
+const paintOn = () => { land.raining.value = maps.rain && on.radar && live ? 1 : 0; document.querySelectorAll("[data-show]").forEach((b) => b.setAttribute("aria-pressed", on[b.dataset.show])); };
+const flip = (k) => { on[k] = !on[k]; showWeather(); };
 function weatherControls() {
+  document.querySelectorAll("[data-show]").forEach((b) => { b.onclick = () => flip(b.dataset.show); });
   document.querySelectorAll("[data-sky]").forEach((b) => { b.onclick = () => setLive(b.dataset.sky === "live"); });
   $("skyfold").onclick = () => $("skyfold").setAttribute("aria-expanded", !$("sky").classList.toggle("folded"));
-  $("when").oninput = () => { const h = +$("when").value; when = h > -.1 ? null : Date.now() + h * 36e5; $("ago").textContent = when ? `${clock(when)}` : "Now"; applyWeather(); };
+  $("when").oninput = () => { const h = +$("when").value; when = h > -.1 ? null : Date.now() + h * 36e5; $("ago").textContent = when ? clockOnly(when) : "Now"; applyWeather(); };
   $("when").addEventListener("pointerup", () => $("when").blur());
   setInterval(() => { if (!live) return; if (Date.now() - lastRead > 10 * 6e4) readWeather(); else applyWeather(); }, 20000);
 }

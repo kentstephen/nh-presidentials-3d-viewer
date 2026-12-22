@@ -20,7 +20,7 @@
 <canvas id="gl"></canvas>
 <div id="over" class="pane" tabindex="0" aria-label="Overhead map">
   <button id="rose" class="glass" title="Put north at the top" aria-label="Compass. Put north at the top">
-    <svg viewBox="-42 -42 84 84" aria-hidden="true"><g id="dial"><g stroke="currentColor" opacity=".45"><path d="M0 -37V-32" transform="rotate(15)"/><path d="M0 -37V-32" transform="rotate(30)"/><path d="M0 -37V-30" transform="rotate(45)"/><path d="M0 -37V-32" transform="rotate(60)"/><path d="M0 -37V-32" transform="rotate(75)"/><path d="M0 -37V-32" transform="rotate(105)"/><path d="M0 -37V-32" transform="rotate(120)"/><path d="M0 -37V-30" transform="rotate(135)"/><path d="M0 -37V-32" transform="rotate(150)"/><path d="M0 -37V-32" transform="rotate(165)"/><path d="M0 -37V-32" transform="rotate(195)"/><path d="M0 -37V-32" transform="rotate(210)"/><path d="M0 -37V-30" transform="rotate(225)"/><path d="M0 -37V-32" transform="rotate(240)"/><path d="M0 -37V-32" transform="rotate(255)"/><path d="M0 -37V-32" transform="rotate(285)"/><path d="M0 -37V-32" transform="rotate(300)"/><path d="M0 -37V-30" transform="rotate(315)"/><path d="M0 -37V-32" transform="rotate(330)"/><path d="M0 -37V-32" transform="rotate(345)"/></g><path id="gaze" d="M0 0L-13.5 -18.6A23 23 0 0 1 13.5 -18.6Z"/><path d="M0 -20L4.5 0H-4.5Z" fill="currentColor"/><path d="M0 20L4.5 0H-4.5Z" fill="currentColor" opacity=".35"/><g transform="translate(0 -29)"><text class="N">N</text></g><g transform="translate(29 0)"><text class="E">E</text></g><g transform="translate(0 29)"><text class="S">S</text></g><g transform="translate(-29 0)"><text class="W">W</text></g></g></svg>
+    <svg viewBox="-42 -42 84 84" aria-hidden="true"><g id="dial"><g stroke="currentColor" opacity=".45"><path d="M0 -37V-32" transform="rotate(15)"/><path d="M0 -37V-32" transform="rotate(30)"/><path d="M0 -37V-30" transform="rotate(45)"/><path d="M0 -37V-32" transform="rotate(60)"/><path d="M0 -37V-32" transform="rotate(75)"/><path d="M0 -37V-32" transform="rotate(105)"/><path d="M0 -37V-32" transform="rotate(120)"/><path d="M0 -37V-30" transform="rotate(135)"/><path d="M0 -37V-32" transform="rotate(150)"/><path d="M0 -37V-32" transform="rotate(165)"/><path d="M0 -37V-32" transform="rotate(195)"/><path d="M0 -37V-32" transform="rotate(210)"/><path d="M0 -37V-30" transform="rotate(225)"/><path d="M0 -37V-32" transform="rotate(240)"/><path d="M0 -37V-32" transform="rotate(255)"/><path d="M0 -37V-32" transform="rotate(285)"/><path d="M0 -37V-32" transform="rotate(300)"/><path d="M0 -37V-30" transform="rotate(315)"/><path d="M0 -37V-32" transform="rotate(330)"/><path d="M0 -37V-32" transform="rotate(345)"/></g><path id="mark" d="M0 -31L-5.5 -42H5.5Z" fill="#8fc7ff" style="display:none"><title>Where the wind comes from</title></path><path id="gaze" d="M0 0L-13.5 -18.6A23 23 0 0 1 13.5 -18.6Z"/><path d="M0 -20L4.5 0H-4.5Z" fill="currentColor"/><path d="M0 20L4.5 0H-4.5Z" fill="currentColor" opacity=".35"/><g transform="translate(0 -29)"><text class="N">N</text></g><g transform="translate(29 0)"><text class="E">E</text></g><g transform="translate(0 29)"><text class="S">S</text></g><g transform="translate(-29 0)"><text class="W">W</text></g></g></svg>
   </button>
   <button id="back" class="btn glass" hidden>Back to person<kbd>B</kbd></button>
 </div>
@@ -32,12 +32,21 @@
     <div id="hits" class="glass" role="listbox" hidden></div>
   </div>
   <div id="info" class="card glass"></div>
+  <div id="sky" class="card glass folded">
+    <button id="skyfold" class="fold" aria-expanded="false" title="More about the weather"><span class="t" id="skyt"></span><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>
+    <div class="when" id="now"></div>
+    <div class="line when"><input id="when" class="slide" type="range" min="-24" max="0" step="0.25" value="0" aria-label="Time, over the last day"><span id="ago">Now</span></div>
+    <div class="when" id="key" hidden><i></i><span>Radar. Dots are snow</span></div>
+    <dl class="when row" id="facts"></dl>
+    <div class="row"><div class="seg" role="group" aria-label="Conditions"><button data-sky="live">Live</button><button data-sky="clear">Clear</button></div><kbd>C</kbd></div>
+  </div>
 </div>
 <div id="right">
   <div id="tools">
-    <button id="pair" class="btn glass" title="Show both views (P)" aria-label="Show both views" aria-pressed="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M12 4v16"/></svg><kbd>P</kbd></button>
     <button id="labels" class="btn glass" title="Labels (L)" aria-label="Labels" aria-pressed="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 5v6l9 9 8-8-9-9H5a2 2 0 0 0-2 2z"/><path d="M7.5 7.5h.01" stroke-width="3"/></svg><kbd>L</kbd></button>
     <button id="pts" class="btn glass" title="Lidar points (T)" aria-label="Lidar points" aria-pressed="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 18h.01M10 18h.01M15 18h.01M20 18h.01M7.5 13h.01M12.5 13h.01M17.5 13h.01M10 8h.01M15 8h.01" stroke-width="3"/></svg><kbd>T</kbd></button>
+    <button data-show="wind" class="btn glass" title="Wind (V)" aria-label="Wind" aria-pressed="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 9h11a3 3 0 1 0-3-3M3 14h15a3 3 0 1 1-3 3M3 19h6"/></svg><kbd>V</kbd></button>
+    <button data-show="radar" class="btn glass" title="Rain and snow on the radar (R)" aria-label="Rain and snow on the radar" aria-pressed="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 15a4 4 0 0 1 .6-8A5.5 5.5 0 0 1 18 8.5a3.3 3.3 0 0 1-.5 6.5M8 19v2M12 17v3M16 19v2"/></svg><kbd>R</kbd></button>
     <button id="hide" class="btn glass" title="Hide the cards (H)" aria-label="Hide the cards" aria-pressed="false"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg><kbd>H</kbd></button>
     <button id="full" class="btn glass" title="Full screen (F)" aria-label="Full screen"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3H3v5M16 3h5v5M8 21H3v-5M16 21h5v-5"/></svg><kbd>F</kbd></button>
   </div>
@@ -48,21 +57,14 @@
     <div class="row"><button id="walk" aria-pressed="false"><span>Walk</span><kbd>space</kbd></button>
       <div class="seg" role="group" aria-label="Pace"><button data-pace="1">1x</button><button data-pace="4">4x</button><button data-pace="12">12x</button></div></div>
     <div class="row"><div class="seg" role="group" aria-label="View"><button data-view="over">Overhead</button><button data-view="both">Both</button><button data-view="ground">Ground</button></div></div>
-  </div>
-  <div id="sky" class="card glass">
-    <button id="skyfold" class="fold" aria-expanded="true"><span class="t" id="skyt"></span><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>
-    <div class="row when" id="now"></div>
-    <dl class="when" id="facts"></dl>
-    <div class="row when"><input id="when" class="slide" type="range" min="-24" max="0" step="0.25" value="0" aria-label="Time, over the last day"><span id="ago">Now</span></div>
-    <div class="row"><div class="seg" role="group" aria-label="Conditions"><button data-sky="live">Live</button><button data-sky="clear">Clear</button></div><kbd>C</kbd></div>
-  </div>
-  <div id="fork" class="card glass" role="group" aria-label="Trails meet" hidden>
-    <div class="fh"><b>Trails meet</b><span id="forkd"></span></div>
-    <div id="ways"></div>
+    <div id="fork" role="group" aria-label="Trails meet" hidden>
+      <div class="fh"><b>Trails meet</b><span id="forkd"></span></div>
+      <div id="ways"></div>
+    </div>
   </div>
 </div>
 <div id="status" class="glass" role="status">Starting</div>
-<div id="credit">USGS 3DEP lidar, NAIP via NH GRANIT, NWS and NOHRSC, © OpenStreetMap</div>
+<div id="credit">USGS 3DEP lidar, NAIP via NH GRANIT, NOAA, Copernicus Sentinel-2, © OpenStreetMap</div>
 <script type="module" src="main.js"></script>
 </body>
 </html>

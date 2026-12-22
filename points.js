@@ -2,6 +2,7 @@
 import * as THREE from "three";
 import { uniforms as land, GLSL, NOISE } from "./ground.js";
 import { air, airy, AIR } from "./air.js";
+import { shade, SHADE } from "./shade.js";
 
 // Four clumps of foliage drawn once: many small needled twigs, back ones darker. Red is brightness, alpha is shape.
 function sprigs() {
@@ -31,8 +32,8 @@ function sprigs() {
 const shared = { px: { value: 1 }, haze: { value: new THREE.Color() }, thick: { value: 5e-5 }, sun: { value: new THREE.Vector3() } };
 let sprig;
 const make = (fine) => new THREE.ShaderMaterial({
-  alphaToCoverage: true, uniforms: { ...land, ...air, ...shared, sprig: { value: sprig ||= sprigs() } }, defines: fine ? { FINE: 1 } : {},
-  vertexShader: `attribute vec4 aux,nrm;uniform float px,above;uniform vec3 sun;uniform vec3 shine;uniform vec4 snow;varying vec3 c;varying vec3 v;varying float d;varying vec4 fogged;${GLSL}${NOISE}${AIR}
+  alphaToCoverage: true, uniforms: { ...land, ...air, ...shade, ...shared, sprig: { value: sprig ||= sprigs() } }, defines: fine ? { FINE: 1 } : {},
+  vertexShader: `attribute vec4 aux,nrm;uniform float px,above;uniform vec3 sun;uniform vec3 shine;uniform vec4 snow;varying vec3 c;varying vec3 v;varying float d;varying vec4 fogged;${GLSL}${NOISE}${AIR}${SHADE}
   void main(){
   vec4 m=modelViewMatrix*vec4(position,1.);d=-m.z;vec2 p=position.xz;float in3=inside(p,b3),size=aux.x*6.;
   gl_Position=projectionMatrix*m;
@@ -51,10 +52,11 @@ const make = (fine) => new THREE.ShaderMaterial({
   // From above the photo already holds the light and shade; from the ground the crown's depth has to show
   c*=mix(aux.y,mix(aux.y,1.,.6),above);
   float gray=dot(c,vec3(.3,.6,.1)),cap=snow.z*smoothstep(.35,.9,normalize(nrm.xyz).y+.25*(fract(aux.z*71.)-.5));
-  c=mix(c,gray*vec3(1.06,.98,.84),.6*snow.z*(1.-hard)); // summer greens go dull
-  c=mix(c,vec3(.8,.85,.92)*(.55+.45*aux.y),cap*mix(.38,.8,up)*step(.02,max(snow.x,snow.y))); // snow and rime on the upper side
+  float high=above*smoothstep(900.,3500.,d); // from high up the woods take the cool tone of the ground around them
+  c=mix(c,gray*mix(vec3(1.06,.98,.84),vec3(.80,1.,1.22),high),mix(.6,.95,high)*snow.z*(1.-hard)); // summer greens go dull
+  c=mix(c,vec3(.8,.85,.92)*(.55+.45*aux.y),cap*mix(mix(.38,.3,high),.8,up)*step(.02,max(snow.x,snow.y))); // snow and rime on the upper side
   if(hard>.5)c=mix(vec3(dot(photo,vec3(.33))),vec3(.32),.5)*(.5+.7*lit);
-  float s=px*size/max(d,.1);gl_PointSize=clamp(s,1.6,420.);v=vec3(aux.z,hard,s);c*=shine;fogged=veil(position,above);
+  float s=px*size/max(d,.1);gl_PointSize=clamp(s,1.6,420.);v=vec3(aux.z,hard,s);c*=shine*(1.-.55*beam*(1.-sunlit(position)));fogged=veil(position,above);
   }`,
   fragmentShader: `uniform sampler2D sprig;uniform vec3 haze;uniform float thick;varying vec3 c;varying vec3 v;varying float d;varying vec4 fogged;
   void main(){

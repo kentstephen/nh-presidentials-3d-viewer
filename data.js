@@ -73,7 +73,7 @@ export async function osmNear() {
 // ...then the range, then more as the person goes. These servers are slow, so the browser keeps each reply for a week.
 export const RANGE = [44.20, -71.40, 44.345, -71.23]; // south, west, north, east
 export const tileAt = (x, n) => { const lat = toLat(n), lon = toLon(x), s = Math.floor(lat * 10) / 10, w = Math.floor(lon / .15) * .15; return [s, w, s + .1, w + .15].map((v) => +v.toFixed(3)); };
-const toLon = (x) => (x / K + CX) / R / RAD, toLat = (n) => (2 * Math.atan(Math.exp((n / K + CY) / R)) - Math.PI / 2) / RAD;
+export const toLon = (x) => (x / K + CX) / R / RAD, toLat = (n) => (2 * Math.atan(Math.exp((n / K + CY) / R)) - Math.PI / 2) / RAD;
 export async function osmBox(area = RANGE) {
   const b = area.join(), rail = area === RANGE ? 'way["railway"](44.24,-71.36,44.30,-71.29);' : "", peaks = area === RANGE ? "44.18,-71.45,44.36,-71.20" : b;
   const q = `[out:json][timeout:60];(way["highway"~"^(path|footway|track|steps)$"](${b});way["natural"="water"](${b});way["building"]["name"](${b});way["waterway"="stream"]["name"](${b});${rail}node["natural"="peak"]["name"](${peaks}););out tags geom;`;
@@ -109,3 +109,10 @@ export async function coverage() {
   }));
   return (x, n) => { const X = x / K + CX, Y = n / K + CY; return sets.some(({ b, w, cells }) => cells.has(Math.floor((X - b[0]) / w) + "," + Math.floor((Y - b[1]) / w))); };
 }
+// The newest clear satellite look at the snow, over the 24 km square
+let looker, looks = 0;
+export function snowSeen({ half, cx, cn }, until) {
+  looker ||= new Worker("snow.worker.js", { type: "module" });
+  return new Promise((ok, no) => { const id = ++looks; looker.onerror = (e) => no(new Error(e.message || "the snow reader did not start")); looker.addEventListener("message", function hear({ data: m }) { if (m.id !== id) return; looker.removeEventListener("message", hear); m.error ? no(new Error(m.error)) : ok(m); }); looker.postMessage({ id, half, cx, cn, CX, CY, K, until }); });
+}
+export const FRAME = { CX, CY, K, R };
