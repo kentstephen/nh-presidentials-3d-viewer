@@ -844,13 +844,13 @@ const clock = (t) => new Date(t).toLocaleString("en-US", { timeZone: "America/Ne
 const clockOnly = (t) => new Date(t).toLocaleTimeString("en-US", { timeZone: "America/New_York", hour: "numeric", minute: "2-digit" });
 const zone = (t) => new Date(t).toLocaleString("en-US", { timeZone: "America/New_York", timeZoneName: "short" }).split(" ").at(-1);
 function showWeather() {
-  document.querySelectorAll("[data-sky]").forEach((b) => b.setAttribute("aria-pressed", (b.dataset.sky === "live") === live));
+  $("season").setAttribute("aria-pressed", !live);
   $("sky").classList.toggle("clear", !live); if (!live) $("mark").style.display = "none"; paintOn();
   const c = seen;
-  if (!live) { $("skyt").textContent = "Clear summer day"; return; }
+  if (!live) { $("skyt").textContent = "Summer"; return; }
   if (!c) { $("skyt").textContent = reads ? "No summit report then" : "Reading the summit report"; $("now").innerHTML = ""; $("facts").replaceChildren(); return; }
   const o = c.summit, d = c.deck, F = Math.round(o.temp * 9 / 5 + 32), me = ground(state.x, state.n);
-  $("skyt").textContent = `Summit ${o.temp === undefined ? "" : F + "°, "}${o.mph === undefined ? "wind not known" : o.mph < 1 ? "calm" : `wind ${Math.round(o.mph)} mph`}`;
+  $("skyt").textContent = `Summit ${[o.temp !== undefined && F + "°", o.mph !== undefined && (o.mph < 1 ? "calm" : `${Math.round(o.mph)} mph`)].filter(Boolean).join(", ")}`;
   $("now").textContent = `${!d ? "Clear of cloud" : me > d.top ? "Cloud below you" : me < d.base ? "Cloud above you" : "You are in cloud"}, ${clockOnly(o.time)}`;
   const facts = [], say = (k, v) => facts.push([k, v]);
   if (o.dir != null && o.mph >= 1) say("Wind", `From the ${FROM[Math.round(o.dir / 45) % 8]}${o.gust ? `, gusts ${Math.round(o.gust)}` : ""}`);
@@ -877,7 +877,7 @@ const paintOn = () => { land.raining.value = maps.rain && on.radar && live ? 1 :
 const flip = (k) => { on[k] = !on[k]; showWeather(); };
 function weatherControls() {
   document.querySelectorAll("[data-show]").forEach((b) => { b.onclick = () => flip(b.dataset.show); });
-  document.querySelectorAll("[data-sky]").forEach((b) => { b.onclick = () => setLive(b.dataset.sky === "live"); });
+  $("season").onclick = () => { setLive(!live); $("season").blur(); };
   $("skyfold").onclick = () => $("skyfold").setAttribute("aria-expanded", !$("sky").classList.toggle("folded"));
   $("when").oninput = () => { const h = +$("when").value; when = h > -.1 ? null : Date.now() + h * 36e5; $("ago").textContent = when ? clockOnly(when) : "Now"; applyWeather(); };
   $("when").addEventListener("pointerup", () => $("when").blur());

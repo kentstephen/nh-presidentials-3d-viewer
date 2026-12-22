@@ -54,7 +54,8 @@ kbd { font: 10.5px/1 ui-monospace, SFMono-Regular, Menlo, monospace; color: var(
 #facts { display: grid; grid-template-columns: auto 1fr; gap: 2px 10px; margin: 0; font-size: 12px; line-height: 1.35; } #facts dt { color: var(--muted); } #facts dd { margin: 0; }
 #facts dd { min-width: 0; } #key { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--muted); } #key[hidden] { display: none; } #key i { width: 64px; height: 8px; border-radius: 4px; background: linear-gradient(90deg, #92cdf3, #1b408f); }
 #ago { min-width: 52px; text-align: right; font-size: 12px; color: var(--muted); white-space: nowrap; }
-#sky.clear .when { display: none; }
+#sky.clear .when, #sky.clear .fold svg { display: none; } #sky.clear .fold { pointer-events: none; } #sky .fold { flex: 1; min-width: 0; gap: 4px; }
+#season { flex: none; width: 24px; height: 24px; margin: -3px -3px -3px 0; padding: 0; display: grid; place-items: center; border: 1px solid var(--line); border-radius: 7px; background: none; color: var(--muted); } #season:hover { border-color: rgba(255, 255, 255, .3); color: var(--text); } #season[aria-pressed=true] { background: var(--text); color: var(--on); border-color: var(--text); }
 .row { display: flex; align-items: center; gap: 8px; }
 .seg { display: flex; flex: 1; gap: 2px; padding: 2px; border: 1px solid var(--line); border-radius: 9px; }
 .seg button { flex: 1 1 auto; border: 0; background: none; color: var(--muted); padding: 2px 6px; border-radius: 7px; font-size: 12.5px; }
