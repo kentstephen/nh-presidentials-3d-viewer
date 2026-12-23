@@ -40,7 +40,7 @@ Everything is read live by the browser. No data is stored in this repository.
 |---|---|
 | Lidar points | USGS 3DEP, `NH_Umbagog_2016` with the 2015 Connecticut River survey to the west, as Entwine Point Tiles on AWS |
 | Bare ground | NH GRANIT lidar elevation model, with USGS 3DEP as a fallback |
-| Aerial photos | NAIP 2023 from NH GRANIT, and USGS NAIP Plus for the distance and past the state line |
+| Aerial photos | NAIP 2023 from NH GRANIT, and USGS NAIP Plus for the distance and past the state line. The USGS imagery base map stands in when those servers are down |
 | Trails, water, buildings, summits | OpenStreetMap |
 
 - Ground comes in four nested squares that follow the person: 123 km wide at 320 m, 24 km at 48 m, 3 km at 6 m, and 768 m at 1 m. Each one eases onto the next at its edge in height, lighting and photo, so no line shows between them.

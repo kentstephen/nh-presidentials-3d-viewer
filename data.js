@@ -13,6 +13,7 @@ const DEM = "https://nhgeodata.unh.edu/image/rest/services/ImageServices/LiDAR_B
 const DEM2 = "https://elevation.nationalmap.gov/arcgis/rest/services/3DEPElevation/ImageServer/exportImage";
 const PHOTO = "https://nhgeodata.unh.edu/image/rest/services/ImageServices/NH_NAIP_2023_30cm/ImageServer/exportImage";
 const FARPHOTO = "https://imagery.nationalmap.gov/arcgis/rest/services/USGSNAIPPlus/ImageServer/exportImage";
+const SPAREPHOTO = "https://basemap.nationalmap.gov/arcgis/rest/services/USGSImageryOnly/MapServer/export";
 
 async function get(url, as, tries = 4) {
   for (let i = 0; ; i++) {
@@ -49,17 +50,32 @@ export async function heights(half, n, cx = 0, cn = 0) {
   } };
 }
 
+// A failing server can answer 200 with an error message labeled as a JPEG, so only a picture that decodes counts
+async function picture(url, tries) {
+  const blob = await get(url, "blob", tries);
+  const img = await createImageBitmap(blob).catch(() => { throw new Error(`${new URL(url).host}: no picture in the answer`); });
+  return { img, holes: blob.type === "image/png" }; // a PNG has empty pixels
+}
+
+// The national photo. If it fails or is slow to answer, the USGS base map stands in, and goes first from then on.
+let spare = false;
+async function nationalPhoto(q) {
+  const stand = () => picture(`${SPAREPHOTO}?${q.replace("jpgpng", "jpg")}`, 3);
+  if (spare) return (await stand()).img;
+  const first = picture(`${FARPHOTO}?${q}`, 2);
+  const late = Promise.race([first, new Promise((_, no) => setTimeout(no, 8000))]).then(() => first, () => stand().then((p) => { spare = true; return p; }));
+  return (await Promise.any([first, late])).img;
+}
+
 // The state's photo, with the national one behind it past the state line
 export async function photo(half, px, cx = 0, cn = 0, national = false) {
   const q = `bbox=${box(half, cx, cn)}&bboxSR=3857&imageSR=3857&size=${px},${px}&f=image&format=jpgpng&bandIds=0,1,2`;
-  const back = () => get(`${FARPHOTO}?${q}`, "blob").then((b) => createImageBitmap(b));
-  if (national) return back();
-  const blob = await get(`${PHOTO}?${q}`, "blob", 2).catch(() => null);
-  if (!blob) return back();
-  const img = await createImageBitmap(blob);
-  if (blob.type !== "image/png") return img; // a PNG has empty pixels
+  if (national) return nationalPhoto(q);
+  const state = await picture(`${PHOTO}?${q}`, 2).catch((e) => { console.warn(e.message); return null; });
+  if (!state) return nationalPhoto(q);
+  if (!state.holes) return state.img;
   const c = new OffscreenCanvas(px, px), g = c.getContext("2d");
-  await back().then((b) => g.drawImage(b, 0, 0)).catch(console.error); g.drawImage(img, 0, 0);
+  await nationalPhoto(q).then((b) => g.drawImage(b, 0, 0)).catch(console.error); g.drawImage(state.img, 0, 0);
   return c.transferToImageBitmap();
 }
 
