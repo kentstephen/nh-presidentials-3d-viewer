@@ -102,7 +102,8 @@ export function network(ways) {
     return ways;
   }
   // Move trails onto the worn path in a photo square. Work done in earlier squares is kept.
-  function fit(photo) {
+  // `clear` moves a spot that ended up in a lake, or at its very edge, back onto the shore.
+  function fit(photo, clear = (p) => p) {
     const inIt = ([x, n]) => Math.max(Math.abs(x - photo.cx), Math.abs(n - photo.cn)) < photo.half - 10, moved = new Set();
     for (const e of edges) {
       if (!e.pts.some(inIt)) continue;
@@ -131,7 +132,7 @@ export function network(ways) {
       const l = e.raw.length - 1, A = e.a.move || [0, 0], B = e.b.move || [0, 0];
       e.set(e.raw.map((p, i) => {
         const a = Math.max(0, 1 - i / Math.min(6, l / 2)), b = Math.max(0, 1 - (l - i) / Math.min(6, l / 2)), o = e.off[i];
-        return [0, 1].map((k) => p[k] + o[k] * (1 - a - b) + A[k] * a + B[k] * b);
+        return clear([0, 1].map((k) => p[k] + o[k] * (1 - a - b) + A[k] * a + B[k] * b));
       }));
     }
     cache.clear();

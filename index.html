@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<link rel="icon" href="data:,">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>⛰️</text></svg>">
 <title>NH Presidentials 3D Viewer</title>
 <meta property="og:title" content="NH Presidentials 3D Viewer">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -17,7 +17,7 @@
 } }
 </script>
 </head>
-<body>
+<body class="no-labels">
 <canvas id="gl"></canvas>
 <div id="over" class="pane" tabindex="0" aria-label="Overhead map">
   <button id="rose" class="glass" title="Put north at the top" aria-label="Compass. Put north at the top">
@@ -45,7 +45,7 @@
 </div>
 <div id="right">
   <div id="tools">
-    <button id="labels" class="btn glass" title="Labels (L)" aria-label="Labels" aria-pressed="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 5v6l9 9 8-8-9-9H5a2 2 0 0 0-2 2z"/><path d="M7.5 7.5h.01" stroke-width="3"/></svg><kbd>L</kbd></button>
+    <button id="labels" class="btn glass" title="Labels (L)" aria-label="Labels" aria-pressed="false"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 5v6l9 9 8-8-9-9H5a2 2 0 0 0-2 2z"/><path d="M7.5 7.5h.01" stroke-width="3"/></svg><kbd>L</kbd></button>
     <button id="pts" class="btn glass" title="Lidar points (T)" aria-label="Lidar points" aria-pressed="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 18h.01M10 18h.01M15 18h.01M20 18h.01M7.5 13h.01M12.5 13h.01M17.5 13h.01M10 8h.01M15 8h.01" stroke-width="3"/></svg><kbd>T</kbd></button>
     <!-- Live weather, off for now
     <button data-show="wind" class="btn glass" title="Wind (V)" aria-label="Wind" aria-pressed="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 9h11a3 3 0 1 0-3-3M3 14h15a3 3 0 1 1-3 3M3 19h6"/></svg><kbd>V</kbd></button>
@@ -54,8 +54,8 @@
     <button id="hide" class="btn glass" title="Hide the cards (H)" aria-label="Hide the cards" aria-pressed="false"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg><kbd>H</kbd></button>
     <button id="full" class="btn glass" title="Full screen (F)" aria-label="Full screen"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3H3v5M16 3h5v5M8 21H3v-5M16 21h5v-5"/></svg><kbd>F</kbd></button>
   </div>
-  <div id="card" class="card glass">
-    <button id="fold" class="fold" aria-expanded="true"><span class="t" id="trail"></span><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>
+  <div id="card" class="card glass folded">
+    <button id="fold" class="fold" aria-expanded="false"><span class="t" id="trail"></span><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>
     <div class="row" id="far"></div>
     <div class="row"><input id="pos" class="slide" type="range" min="0" max="1000" value="0" aria-label="Place on the trail"></div>
     <div class="row"><button id="walk" aria-pressed="false"><span>Walk</span><kbd>space</kbd></button>

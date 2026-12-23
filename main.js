@@ -301,13 +301,33 @@ async function loadDetail(cx, cn) {
     asked = null; trouble = performance.now() + 5000;
   }
 }
+// Keep a trail at the water's edge `gap` meters from it. One that goes well into the water is a ford or a bridge, and stays.
+function ashore(lakes, gap = 1.2) {
+  return (p) => {
+    for (const ring of [...lakes, ...lakes]) { // twice, for narrow corners
+      let d = Infinity, q, w;
+      for (let i = 1; i < ring.length; i++) {
+        const [a, b] = ring[i - 1], u = ring[i][0] - a, v = ring[i][1] - b, L = u * u + v * v;
+        if (!L) continue;
+        const t = Math.min(Math.max(((p[0] - a) * u + (p[1] - b) * v) / L, 0), 1), x = a + u * t, n = b + v * t, e = Math.hypot(p[0] - x, p[1] - n);
+        if (e < d) { d = e; q = [x, n]; w = [-v / Math.sqrt(L), u / Math.sqrt(L)]; }
+      }
+      const within = inside(p[0], p[1], ring);
+      if (!q || (within ? d > 4 : d >= gap)) continue;
+      const out = d > .05 ? [(p[0] - q[0]) / d, (p[1] - q[1]) / d].map((c) => within ? -c : c) : inside(q[0] + w[0] * .2, q[1] + w[1] * .2, ring) ? [-w[0], -w[1]] : w;
+      p = [q[0] + out[0] * gap, q[1] + out[1] * gap];
+    }
+    return p;
+  };
+}
 // Hand-mapped trails move onto the path the photo shows, and the person with them
 function fitTrails(img, cx, cn) {
   const size = img.width, c = new OffscreenCanvas(size, size).getContext("2d", { willReadFrequently: true });
   c.drawImage(img, 0, 0);
   const px = c.getImageData(0, 0, size, size).data, gray = new Float32Array(size * size), e = state.edge, part = e && state.s / e.len;
   for (let i = 0; i < gray.length; i++) gray[i] = (px[i * 4] + px[i * 4 + 1] + px[i * 4 + 2]) / 3;
-  if (!net.fit({ gray, size, half: NEAR, cx, cn })) return;
+  const lakes = features.filter((f) => f.tags.natural === "water" && f.geom.length > 3 && inBox(f.geom, cx, cn, NEAR)).map((f) => f.geom);
+  if (!net.fit({ gray, size, half: NEAR, cx, cn }, ashore(lakes))) return;
   if (e) { state.s = part * e.len; [state.x, state.n] = e.at(state.s); }
   drop(trailPaint); overStrips.add(trailPaint = paintTrails());
   tags.forEach((t) => { if (t.line) t.line = net.byName(t.el.textContent); });
@@ -928,12 +948,12 @@ async function start() {
   me.cone.geometry.setAttribute("position", new THREE.Float32BufferAttribute(fan, 3)); me.cone.geometry.setIndex(ix);
   for (const f of map) known.set(f.id, f);
   useMap(map);
-  // Begin on Crawford Path where it passes the upper lake
-  const water = features.find((f) => f.tags.name === "Upper Lake of the Clouds"), path = net.names.includes("Crawford Path") ? net.byName("Crawford Path") : net.trail(net.edges[0]);
-  const c = water ? middle(water.geom) : [0, 0], q = path.nearest(...c), p = path.at(q.s);
-  state.yaw = Math.atan2(-(c[0] - p[0]), c[1] - p[1]); jump(...p);
+  // Begin on Crawford Path by the lower lake, facing Mount Washington across the water, with the range laid out ahead from above
+  const at = net.names.includes("Crawford Path") ? net.byName("Crawford Path") : net.trail(net.edges[0]), look = -45 * RAD;
+  state.yaw = look; state.pitch = -.34; jump(...at.at(at.nearest(64.5, 3.3).s), look);
   me.position.set(state.x, ground(state.x, state.n), -state.n);
-  orbit.target.copy(me.position); overCam.position.copy(me.position).add(new THREE.Vector3(0, 430, 330));
+  overCam.position.copy(me.position).add(new THREE.Vector3(-860, 666, 1370));
+  orbit.target.copy(overCam.position).sub(new THREE.Vector3().setFromSphericalCoords(2100, 1.25, -33.6 * RAD));
   controls(); if (WEATHER) weatherControls(); setLive(WEATHER); layout();
   setInterval(() => { if (still) draw(); }, 20000); // one frame, to show what has come in
   wake(); draw(); mark("drawn");
